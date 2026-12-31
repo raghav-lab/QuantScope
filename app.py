@@ -23,7 +23,8 @@ from quantscope.backtesting.strategies import (buy_and_hold, momentum_strategy,
                                                 walk_forward_ml_signal)
 from quantscope.config import DEFAULT_TICKERS
 from quantscope.data.market_data import MarketData, get_market_data, import_csv_data
-from quantscope.dashboard.components import COLORS, money, number, percent, style_plot, title
+from quantscope.dashboard.components import (COLORS, PLOT_LAYOUT, money, number, percent,
+                                            style_plot, title)
 from quantscope.ml.pipeline import (evaluate_models, feature_importance, make_dataset,
                                     latest_direction_probability, walk_forward_validation)
 
