@@ -22,7 +22,7 @@ The glossary links terms to the corresponding working page. Data-dependent local
 
 ### Existing hosted demo
 
-[Open the existing public demo](https://quantscope-zd3eahndvrghdamlyevuzm.streamlit.app/) · **Current redesign not yet verified anonymously**. The public entrypoint remains `public_demo.py`; it uses seeded generated prices, does not request provider data, and does not include headlines. Replay state and uploaded CSV content stay in temporary app memory under a random session URL and survive refresh while that worker runs. Sessions expire after six inactive hours or a worker restart. Sharing that URL shares the replay; do not upload sensitive files. This verification label will change only after the hosted app visibly renders the redesigned interface in an anonymous browser.
+[Open the existing public demo](https://quantscope-zd3eahndvrghdamlyevuzm.streamlit.app/) · **Anonymous deployment verification is blocked by Streamlit sign-in**. The public entrypoint remains `public_demo.py`; it uses seeded generated prices, does not request provider data, and does not include headlines. Replay state and uploaded CSV content stay in temporary app memory under a random session URL and survive refresh while that worker runs. Sessions expire after six inactive hours or a worker restart. Sharing that URL shares the replay; do not upload sensitive files. See [deployment steps](DEPLOYMENT.md) to authorize and make the existing app public without changing its URL.
 
 ## Public demo
 

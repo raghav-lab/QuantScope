@@ -1,22 +1,24 @@
 # Public demo deployment
 
-QuantScope's public demo is prepared for Streamlit Community Cloud. It uses the `public_demo.py` entrypoint, a deterministic generated price series, no external market provider, no bundled news, no secrets, and the base `requirements.txt`. Public-demo state is held in each browser session; no local SQLite database is created for replay or cache persistence.
+## Existing app and current status
 
-## Deploy after repository access is authorized
+Keep the existing app at <https://quantscope-zd3eahndvrghdamlyevuzm.streamlit.app/>. The UI redesign is merged on `main`, but the current anonymous request redirects through Streamlit's sign-in flow and does not render the app. Do not create a second app or change the URL while resolving access.
 
-1. Open [share.streamlit.io](https://share.streamlit.io/) and sign in with the GitHub account that can access `raghav-lab/QuantScope`.
-2. Create a new app using repository `raghav-lab/QuantScope`, branch `main`, and main file path `public_demo.py`.
-3. Leave the secrets field empty and deploy.
-4. If the desired subdomain is available, set it to `quantscope`; otherwise use the generated URL.
-5. Open the app and verify the synthetic-data banner, all 14 dashboard pages, and the empty news state. Record the resulting URL in the README only after that smoke check.
+To complete the existing deployment:
 
-Streamlit requires sign-in and GitHub repository authorization to create the hosted app. No app URL can be claimed before those steps are completed. Streamlit's setup guide covers account creation and deployment configuration: [create an account](https://docs.streamlit.io/deploy/streamlit-community-cloud/get-started/create-your-account) and [deploy an app](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy).
+1. Sign in to [Streamlit Community Cloud](https://share.streamlit.io/) using the GitHub account `raghav-lab`.
+2. Authorize Streamlit to access `raghav-lab/QuantScope` if prompted, then open the existing QuantScope app in the workspace.
+3. In the existing app's settings, confirm branch `main` and main file `public_demo.py`; enable public access so an anonymous visitor can open it.
+4. Let Community Cloud sync the merged `main` branch. If the app does not update, use its Reboot control and check the deployment logs for a startup error.
+5. Open the existing URL in a signed-out browser. Verify the practice-mode banner, dashboard, all 16 routes, the synthetic-only market labels, and empty news state before describing the deployment as live.
+
+No secrets are needed. Do not place market-provider credentials or private files in the hosted app.
 
 ## Public behavior and hosting limits
 
-The app is public. Streamlit notes that public apps can be indexed by search engines; avoid uploading private files. Community Cloud can hibernate apps after 12 hours of inactivity, so the first request after sleep may take longer. See [app management](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app) and [search indexability](https://docs.streamlit.io/deploy/streamlit-community-cloud/share-your-app/indexability).
+The public demo uses `public_demo.py`, deterministic generated prices, no market-data provider requests, no bundled headlines, and the base `requirements.txt`. It disables database replay persistence. Replay state and uploaded CSV content stay in temporary process memory under a random session URL, survive refresh while that worker runs, and expire after six inactive hours or a worker restart. Sharing the URL shares that replay; do not upload sensitive files.
 
-The deployment contains synthetic prices only. It has no yfinance calls, no persisted market cache or replay journal, no real company aliases, and no news archive. The optional SHAP and FinBERT packages are excluded from the hosted environment to keep deployment small and avoid model downloads. Users can still explore deterministic calculations using generated OHLCV bars.
+The app also supports permitted historical market research and user-supplied files in local mode. Optional SHAP and FinBERT packages are excluded from the hosted environment to keep deployment small and avoid model downloads. Community Cloud may hibernate an app after inactivity, so its first request after sleep can take longer. Public apps can be indexed by search engines; avoid uploading private files.
 
 ## Docker alternative
 
