@@ -152,6 +152,7 @@ class FinBertSentiment:
 
     def __init__(self, predictor: Any | None = None, model_name: str = "ProsusAI/finbert") -> None:
         self._predictor = predictor
+        self._pipeline_predictor = predictor is None
         self.model_name = model_name
 
     def _load(self) -> Any:
@@ -161,13 +162,12 @@ class FinBertSentiment:
             except ImportError as exc:
                 raise RuntimeError("Install the optional extra with `pip install -e '.[nlp]'` for FinBERT.") from exc
             self._predictor = pipeline("text-classification", model=self.model_name,
-                                       tokenizer=self.model_name, device=-1, top_k=None)
+                                       tokenizer=self.model_name, device=-1, top_k=None,
+                                       trust_remote_code=False)
         return self._predictor
 
-    def predict(self, headline: str) -> SentimentResult:
-        predictions = self._load()(clean_headline(headline), truncation=True, max_length=512)
-        if predictions and isinstance(predictions[0], list):
-            predictions = predictions[0]
+    @staticmethod
+    def _result(predictions: list[dict[str, Any]], model_name: str) -> SentimentResult:
         scores = {str(row["label"]).casefold(): float(row["score"]) for row in predictions}
         positive, negative, neutral = (scores.get(name, 0.0) for name in ("positive", "negative", "neutral"))
         total = positive + negative + neutral
@@ -175,14 +175,56 @@ class FinBertSentiment:
             raise ValueError("FinBERT returned invalid class scores.")
         positive, negative, neutral = positive / total, negative / total, neutral / total
         label = max(((positive, "positive"), (negative, "negative"), (neutral, "neutral")))[1]
-        return SentimentResult(label, positive, negative, neutral, positive - negative, f"FinBERT:{self.model_name}")
+        return SentimentResult(label, positive, negative, neutral, positive - negative,
+                               f"FinBERT:{model_name}")
+
+    def predict_many(self, headlines: list[str], *, batch_size: int = 8) -> list[SentimentResult]:
+        """Score headlines in small CPU batches when using the Hugging Face pipeline."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive.")
+        cleaned = [clean_headline(headline) for headline in headlines]
+        if not cleaned:
+            return []
+        if not self._pipeline_predictor:
+            predictor = self._load()
+            results = []
+            for headline in cleaned:
+                predictions = predictor(headline, truncation=True, max_length=512)
+                if predictions and isinstance(predictions[0], list):
+                    predictions = predictions[0]
+                results.append(self._result(predictions, self.model_name))
+            return results
+        predictor = self._load()
+        results: list[SentimentResult] = []
+        for offset in range(0, len(cleaned), batch_size):
+            batch = cleaned[offset:offset + batch_size]
+            predictions = predictor(batch, truncation=True, max_length=512, batch_size=batch_size)
+            if len(batch) == 1 and predictions and isinstance(predictions[0], dict):
+                grouped = [predictions]
+            else:
+                grouped = predictions
+            if not isinstance(grouped, list) or len(grouped) != len(batch):
+                raise ValueError("FinBERT returned an unexpected batch shape.")
+            for rows in grouped:
+                if isinstance(rows, dict):
+                    rows = [rows]
+                if not isinstance(rows, list):
+                    raise ValueError("FinBERT returned an unexpected class-score shape.")
+                results.append(self._result(rows, self.model_name))
+        return results
+
+    def predict(self, headline: str) -> SentimentResult:
+        return self.predict_many([headline], batch_size=1)[0]
 
 
 def analyze_headlines(frame: pd.DataFrame, classifier: Any | None = None) -> pd.DataFrame:
-    """Run a supplied classifier once per headline and retain provenance."""
+    """Run a supplied classifier and retain per-headline provenance."""
     classifier = classifier or LexiconSentiment()
     data = frame.copy()
-    results = [classifier.predict(headline) for headline in data["headline"]]
+    if hasattr(classifier, "predict_many"):
+        results = classifier.predict_many(data["headline"].tolist())
+    else:
+        results = [classifier.predict(headline) for headline in data["headline"]]
     data["sentiment"] = [item.label for item in results]
     data["positive"] = [item.positive for item in results]
     data["negative"] = [item.negative for item in results]

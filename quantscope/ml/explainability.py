@@ -33,6 +33,12 @@ def _positive_probability(model: Any, frame: pd.DataFrame) -> float:
     return float(probabilities[classes.index(1)]) if 1 in classes else 0.0
 
 
+def _positive_probabilities(model: Any, frame: pd.DataFrame) -> np.ndarray:
+    probabilities = model.predict_proba(frame)
+    classes = list(model.classes_)
+    return probabilities[:, classes.index(1)] if 1 in classes else np.zeros(len(frame))
+
+
 def _fallback_explanation(model: Any, background: pd.DataFrame, sample: pd.DataFrame,
                           model_name: str, note: str) -> LocalExplanation:
     estimator = _estimator(model)
@@ -60,6 +66,50 @@ def _fallback_explanation(model: Any, background: pd.DataFrame, sample: pd.DataF
         f"SHAP unavailable or unsupported ({note}); one-feature deltas are not additive and are not causal effects.")
 
 
+def _shap_explanations(model: Any, background: pd.DataFrame, samples: pd.DataFrame,
+                       model_name: str) -> list[LocalExplanation]:
+    """Build one explainer and score a batch of rows on the correct output scale."""
+    import shap
+
+    estimator = _estimator(model)
+    if len(background) > 100:
+        positions = np.linspace(0, len(background) - 1, 100, dtype=int)
+        background = background.iloc[positions]
+    if hasattr(estimator, "coef_"):
+        scaler = model.named_steps.get("standardscaler") if hasattr(model, "named_steps") else None
+        background_values = scaler.transform(background) if scaler is not None else background
+        sample_values = scaler.transform(samples) if scaler is not None else samples
+        explainer = shap.LinearExplainer(estimator, background_values)
+        raw_values = np.asarray(explainer.shap_values(sample_values), dtype=float)
+        base_value = float(np.asarray(explainer.expected_value).reshape(-1)[-1])
+        output_values = np.asarray(estimator.decision_function(sample_values), dtype=float).reshape(-1)
+        output_units = "log-odds"
+    elif hasattr(estimator, "feature_importances_"):
+        explainer = shap.TreeExplainer(estimator, data=background,
+            feature_perturbation="interventional", model_output="probability")
+        raw_values = explainer.shap_values(samples)
+        if isinstance(raw_values, list):
+            raw_values = raw_values[-1]
+        raw_values = np.asarray(raw_values, dtype=float)
+        if raw_values.ndim == 3:
+            raw_values = raw_values[:, :, -1]
+        expected = np.asarray(explainer.expected_value, dtype=float).reshape(-1)
+        base_value = float(expected[-1])
+        output_values = _positive_probabilities(model, samples)
+        output_units = "probability"
+    else:
+        raise ValueError("estimator has no supported coefficient or tree interface")
+    if raw_values.shape != (len(samples), samples.shape[1]):
+        raise ValueError(f"SHAP returned unexpected attribution shape {raw_values.shape}.")
+    return [
+        LocalExplanation(model_name, "SHAP", base_value, float(output), output_units,
+            pd.Series(row, index=samples.columns, dtype=float),
+            abs(base_value + float(row.sum()) - float(output)),
+            "Background: up to 100 evenly spaced rows from training data. Attributions describe fitted-model behavior, not causal effects.")
+        for row, output in zip(raw_values, output_values, strict=True)
+    ]
+
+
 def explain_local(
     model: Any,
     training_background: pd.DataFrame,
@@ -81,47 +131,12 @@ def explain_local(
         raise ValueError("Sample and background features must have identical ordered columns.")
     if not np.isfinite(training_background.to_numpy(dtype=float)).all() or not np.isfinite(sample.to_numpy(dtype=float)).all():
         raise ValueError("Explanation inputs must be finite.")
-    estimator = _estimator(model)
     if not hasattr(model, "predict_proba"):
         raise ValueError("The estimator must expose predict_proba.")
     if not prefer_shap:
         return _fallback_explanation(model, training_background, sample, model_name, "disabled by caller")
     try:
-        import shap
-    except Exception as exc:
-        return _fallback_explanation(model, training_background, sample, model_name, type(exc).__name__)
-    try:
-        if hasattr(estimator, "coef_"):
-            scaler = model.named_steps.get("standardscaler") if hasattr(model, "named_steps") else None
-            background = scaler.transform(training_background) if scaler is not None else training_background
-            values = scaler.transform(sample) if scaler is not None else sample
-            explainer = shap.LinearExplainer(estimator, background)
-            shap_result = explainer.shap_values(values)
-            base = float(np.asarray(explainer.expected_value).reshape(-1)[-1])
-            contributions = np.asarray(shap_result, dtype=float).reshape(1, -1)[0]
-            output = float(np.asarray(estimator.decision_function(values)).reshape(-1)[0])
-            units = "log-odds"
-        elif hasattr(estimator, "feature_importances_"):
-            explainer = shap.TreeExplainer(estimator, data=training_background,
-                feature_perturbation="interventional", model_output="probability")
-            shap_result = explainer.shap_values(sample)
-            if isinstance(shap_result, list):
-                shap_result = shap_result[-1]
-            shap_values = np.asarray(shap_result, dtype=float)
-            if shap_values.ndim == 3:
-                shap_values = shap_values[:, :, -1]
-            contributions = shap_values.reshape(1, -1)[0]
-            expected = np.asarray(explainer.expected_value, dtype=float).reshape(-1)
-            base = float(expected[-1])
-            output = _positive_probability(model, sample)
-            units = "probability"
-        else:
-            return _fallback_explanation(model, training_background, sample, model_name,
-                                         "estimator has no supported coefficient or tree interface")
-        additivity_error = abs(base + float(contributions.sum()) - output)
-        return LocalExplanation(model_name, "SHAP", base, output, units,
-            pd.Series(contributions, index=sample.columns, dtype=float), additivity_error,
-            "Attributions describe this fitted model on the stated output scale; they do not establish causality.")
+        return _shap_explanations(model, training_background, sample, model_name)[0]
     except Exception as exc:
         return _fallback_explanation(model, training_background, sample, model_name,
                                      f"{type(exc).__name__}: {exc}")
@@ -142,11 +157,19 @@ def global_importance(
     if not training_background.columns.equals(evaluation_rows.columns):
         raise ValueError("Evaluation and training feature columns must match in order.")
     sample = evaluation_rows.iloc[:max_rows]
-    explanations = [explain_local(model, training_background, sample.iloc[[i]], model_name=model_name,
-                                  prefer_shap=prefer_shap)
-                    for i in range(len(sample))]
-    values = pd.concat([explanation.contributions.rename(i) for i, explanation in enumerate(explanations)], axis=1)
-    result = pd.DataFrame({"feature": values.index, "mean_absolute_contribution": values.abs().mean(axis=1)})
+    if prefer_shap:
+        try:
+            explanations = _shap_explanations(model, training_background, sample, model_name)
+        except Exception as exc:
+            reason = f"{type(exc).__name__}: {exc}"
+            explanations = [_fallback_explanation(model, training_background, sample.iloc[[position]],
+                model_name, reason) for position in range(len(sample))]
+    else:
+        explanations = [_fallback_explanation(model, training_background, sample.iloc[[position]],
+            model_name, "disabled by caller") for position in range(len(sample))]
+    values = np.vstack([explanation.contributions.to_numpy(dtype=float) for explanation in explanations])
+    result = pd.DataFrame({"feature": sample.columns,
+        "mean_absolute_contribution": np.abs(values).mean(axis=0)})
     return result.sort_values("mean_absolute_contribution", ascending=False).reset_index(drop=True), explanations[0].method
 
 

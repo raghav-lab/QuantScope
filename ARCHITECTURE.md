@@ -29,6 +29,10 @@ flowchart LR
   UI --> STRESS
 ```
 
+## Local and public runtime modes
+
+`app.py` is the local research entrypoint. It may use yfinance, local CSVs, the user's SQLite cache, and the local replay journal. `public_demo.py` sets `QUANTSCOPE_MODE=public_demo` before the dashboard loads. In that mode, the active data router calls the seeded synthetic OHLCV generator, public tickers are visibly fictional, replay stores are disabled, and uploads or replay state remain in Streamlit session memory. It does not request market data from a provider. News pages show an empty state and never invent headlines. The public deployment omits optional SHAP and FinBERT packages; those remain available in local installs.
+
 ## Modules
 
 | Module | Responsibility |

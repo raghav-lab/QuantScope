@@ -162,3 +162,13 @@ The minimum-volatility allocation minimizes `sqrt(wᵀΣw)` subject to weights s
 ## Limitations and next improvements
 
 Daily bars do not represent intraday execution. yfinance is unofficial. The ML probabilities are not calibrated. No current independent holdout or licensed historical news data is available. More robust work would need point-in-time licensed data, a new held-aside evaluation period, regime-aware monitoring, and an execution model validated against actual market microstructure.
+
+## Production-readiness update
+
+The public entrypoint is separate from the local research entrypoint. It generates deterministic synthetic OHLCV in process, displays fictional demo tickers, makes no market-provider calls, and disables durable replay storage. User uploads and replay state remain in that browser session. There are no synthetic or real headlines. This lets reviewers exercise pages and calculations without treating the generated data as market evidence.
+
+The repeatable replay benchmark on four synthetic instruments over 50 sessions fell from a 2,139.8 ms median to 191.5 ms (11.2× faster) across three runs after precomputing bounded signal inputs and skipping ML fitting before its training warm-up. The same probe measured app start, first content, model work, stress simulation, and SQLite separately; those results did not show a clear change. This is a local synthetic benchmark, not a hosted capacity result.
+
+Optional external inference paths were also executed: actual SHAP local/global explanations for three supported estimator types, and CPU FinBERT inference for positive, negative, and neutral example text. These are integration checks, not a financial news study or an accuracy claim. The dependency audit retains one known, unfixed Pillow ImageMath advisory; the app does not use the affected operations or accept TIFF inputs.
+
+The synthetic demo is ready for Streamlit Community Cloud, but deployment is not yet live. The repository owner must sign in and authorize GitHub access in Streamlit; follow [DEPLOYMENT.md](DEPLOYMENT.md) after authorization.

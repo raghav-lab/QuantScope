@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 
-from quantscope.config import CACHE_TTL_HOURS, DB_PATH
+from quantscope.config import CACHE_TTL_HOURS, DB_PATH, PUBLIC_DEMO
 from quantscope.data.database import MarketCache
 from quantscope.data.preprocessing import clean_ohlcv, validate_ticker
 
@@ -33,6 +33,28 @@ class ReplayMarketData:
     source: str
     fetched_at: datetime | None
     stale: bool
+
+
+def get_active_market_data(
+    ticker: str, start: str | datetime, end: str | datetime, *, force_refresh: bool = False,
+) -> MarketData:
+    """Use only generated bars in public demo mode; otherwise use local/provider data."""
+    if PUBLIC_DEMO:
+        from quantscope.data.demo import synthetic_market_data
+
+        return synthetic_market_data(ticker, start, end)
+    return get_market_data(ticker, start, end, force_refresh=force_refresh)
+
+
+def get_active_replay_market_data(
+    ticker: str, start: str | datetime, end: str | datetime, *, force_refresh: bool = False,
+) -> ReplayMarketData:
+    """Select the demo fixture or normal raw market-data path for replay."""
+    if PUBLIC_DEMO:
+        from quantscope.data.demo import synthetic_replay_data
+
+        return synthetic_replay_data(ticker, start, end)
+    return get_replay_market_data(ticker, start, end, force_refresh=force_refresh)
 
 
 def get_market_data(

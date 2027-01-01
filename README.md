@@ -1,6 +1,6 @@
 # QuantScope
 
-**A local financial research workbench for Indian equities.** QuantScope combines point-in-time market replay, chronological ML evaluation, reliability diagnostics, explainability, portfolio stress tests, timestamped news analysis, and deterministic reports in a modular Python and Streamlit application.
+**A financial market research workbench with a synthetic-only public demo.** QuantScope combines point-in-time market replay, chronological ML evaluation, reliability diagnostics, explainability, portfolio stress tests, timestamped news analysis, and deterministic reports in a modular Python and Streamlit application. Local mode can use yfinance or user imports. Public demo mode generates deterministic synthetic prices in memory and makes no market-provider requests.
 
 The flagship **Market Time Machine** replays raw daily bars with a historical clock. Human orders fill at the next available open, while ML, moving-average, RSI, buy-and-hold, and NIFTY 50 portfolios use only information available at each close. SQLite stores replay inputs, events, and trades so a run can resume and be reproduced.
 
@@ -10,7 +10,19 @@ The flagship **Market Time Machine** replays raw daily bars with a historical cl
 
 ![Market Time Machine mobile](docs/screenshots/market-time-machine-mobile.png)
 
-The app has grouped Overview, Research, Simulation, Portfolio, and Reports navigation. Data dependent pages show an unavailable state when a provider or licensed input is missing. The screenshots show the replay setup with no market history bundled.
+The app has grouped Overview, Research, Simulation, Portfolio, and Reports navigation. Data-dependent pages show an unavailable state when a provider or licensed input is missing. The screenshots show the replay setup with no provider market history bundled.
+
+## Public demo
+
+The public entrypoint is `public_demo.py`. It runs all 14 dashboard pages against clearly labeled synthetic instruments, disables replay persistence, and keeps uploads in each browser session. It makes no external market-data requests and includes no headlines. This path is ready for Streamlit Community Cloud, but it has not been deployed yet; account and GitHub authorization are still required. See [DEPLOYMENT.md](DEPLOYMENT.md) for the exact setup. A hosted app is public and may be indexed by search engines.
+
+Run the same mode locally:
+
+```bash
+streamlit run public_demo.py
+```
+
+No secrets or optional ML model downloads are needed for the public demo. The standard local `app.py` path remains provider-enabled and stores local cache/replay data under `~/.quantscope/`.
 
 ## Research features
 
@@ -51,6 +63,8 @@ docker build -t quantscope .
 docker run --rm -p 8501:8501 -v quantscope-data:/root/.quantscope quantscope
 ```
 
+To run the synthetic demo in Docker, use `docker run --rm -p 8501:8501 -e QUANTSCOPE_ENTRYPOINT=public_demo.py quantscope`.
+
 The container exposes Streamlit on port 8501 and has an HTTP health check at `/_stcore/health`.
 
 ## Project guide
@@ -60,6 +74,7 @@ The container exposes Streamlit on port 8501 and has an HTTP health check at `/_
 - [Data sources and CSV schemas](DATA_SOURCES.md)
 - [Benchmarks and measured results](BENCHMARKS.md)
 - [Test report](TEST_REPORT.md)
+- [Public deployment steps](DEPLOYMENT.md)
 - [Known limitations](LIMITATIONS.md)
 - [Interview preparation](INTERVIEW_PREP.md)
 - [Resume bullets](RESUME.md)

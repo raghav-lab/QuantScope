@@ -21,8 +21,9 @@ from quantscope.backtesting.strategies import (buy_and_hold, momentum_strategy,
                                                 moving_average_crossover,
                                                 rsi_mean_reversion,
                                                 walk_forward_ml_signal)
-from quantscope.config import DEFAULT_TICKERS
-from quantscope.data.market_data import MarketData, get_market_data, import_csv_data
+from quantscope.config import (BENCHMARK_TICKER, DEFAULT_TICKERS, EQUITY_TICKERS,
+                               MIN_DATA_DATE, PUBLIC_DEMO)
+from quantscope.data.market_data import MarketData, get_active_market_data, import_csv_data
 from quantscope.dashboard.components import (COLORS, PLOT_LAYOUT, money, number, percent,
                                             style_plot, title)
 from quantscope.dashboard.research_pages import (render_explainability, render_human_vs_ai,
@@ -36,10 +37,9 @@ st.set_page_config(page_title="QuantScope | Market Intelligence", page_icon=None
 
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
 .stApp { background: radial-gradient(ellipse at 78% -16%, #182c3e 0, #0a111d 45%); }
-html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
-h1,h2,h3 { font-family: 'Space Grotesk', sans-serif; letter-spacing: -.035em; }
+html, body, [class*="css"] { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+h1,h2,h3 { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.035em; }
 .block-container { padding-top: 3rem; padding-bottom: 3rem; max-width: 1480px; }
 [data-testid="stSidebar"] { background: #0c1522; border-right: 1px solid rgba(145,160,180,.12); }
 [data-testid="stMetric"] { background: linear-gradient(145deg, rgba(21,36,53,.9), rgba(14,25,39,.75)); padding: 15px 18px; border: 1px solid rgba(145,160,180,.14); border-radius: 13px; }
@@ -56,14 +56,14 @@ div.stButton > button[kind="primary"] { background: #2a877e; border: 1px solid #
 
 @st.cache_data(ttl=900, show_spinner=False)
 def cached_market_data(ticker: str, start: date, end: date, refresh: int) -> MarketData:
-    """Streamlit cache sits above the persistent SQLite source cache."""
-    return get_market_data(ticker, start, end, force_refresh=bool(refresh))
+    """Cache either public synthetic bars or the local provider-backed source."""
+    return get_active_market_data(ticker, start, end, force_refresh=bool(refresh))
 
 
 def sidebar() -> tuple[str, date, date, MarketData | None]:
     with st.sidebar:
         st.markdown("## Quant<span style='color:#48d7c1'>Scope</span>", unsafe_allow_html=True)
-        st.caption("MARKET INTELLIGENCE · INDIA")
+        st.caption("SYNTHETIC PUBLIC DEMO" if PUBLIC_DEMO else "MARKET INTELLIGENCE · INDIA")
         st.divider()
         pages = ["OVERVIEW · Market Overview", "OVERVIEW · Stock Analysis",
             "RESEARCH · Machine Learning Lab", "RESEARCH · Financial News Intelligence",
@@ -78,8 +78,9 @@ def sidebar() -> tuple[str, date, date, MarketData | None]:
         today = date.today()
         start_default = today - timedelta(days=365 * 3)
         date_range = st.date_input("History window", (start_default, today - timedelta(days=1)),
-                                   min_value=date(2000, 1, 1), max_value=today,
-                                   help="End date is inclusive. Yahoo Finance may not provide every session.")
+                                   min_value=date.fromisoformat(MIN_DATA_DATE), max_value=today,
+                                   help=("Synthetic weekdays only; dates are a reproducible demo clock." if PUBLIC_DEMO
+                                         else "End date is inclusive. Yahoo Finance may not provide every session."))
         if isinstance(date_range, tuple) and len(date_range) == 2:
             start, end = date_range
         else:
@@ -89,12 +90,12 @@ def sidebar() -> tuple[str, date, date, MarketData | None]:
         if page in no_sidebar_market:
             st.caption("Use the page controls to select instruments and assumptions.")
         else:
-            st.markdown("**Market data**")
+            st.markdown("**Synthetic demo data**" if PUBLIC_DEMO else "**Market data**")
             labels = list(DEFAULT_TICKERS)
             label = st.selectbox("Instrument", labels, index=0)
-            custom = st.text_input("Or enter Yahoo Finance ticker", placeholder="e.g. LT.NS")
+            custom = "" if PUBLIC_DEMO else st.text_input("Or enter Yahoo Finance ticker", placeholder="e.g. LT.NS")
             ticker = custom.strip().upper() or DEFAULT_TICKERS[label]
-            refresh = st.button("Refresh provider data", width="stretch")
+            refresh = False if PUBLIC_DEMO else st.button("Refresh provider data", width="stretch")
             uploaded = st.file_uploader("Import OHLCV CSV", type=["csv"], help="Expected Date, Open, High, Low, Close, Volume. Include Adj Close to adjust OHLC; without it, prices are assumed already adjusted.")
             if uploaded is not None:
                 try:
@@ -105,7 +106,8 @@ def sidebar() -> tuple[str, date, date, MarketData | None]:
                     return page, start, end, market
                 except Exception as exc:
                     st.error(str(exc))
-            st.caption("Free public data source · adjusted daily bars")
+            st.caption("Seeded synthetic bars · no market provider calls" if PUBLIC_DEMO
+                       else "Free public data source · adjusted daily bars")
     if end <= start:
         st.error("Choose a start date before the end date.")
         return page, start, end, None
@@ -175,8 +177,8 @@ def render_stock(market: MarketData | None) -> None:
     stats = performance_metrics(returns)
     benchmark = None
     try:
-        if market.ticker != "^NSEI":
-            benchmark = cached_market_data("^NSEI", bars.index[0].date(), bars.index[-1].date(), 0)
+        if market.ticker != BENCHMARK_TICKER:
+            benchmark = cached_market_data(BENCHMARK_TICKER, bars.index[0].date(), bars.index[-1].date(), 0)
     except Exception:
         pass
     b = beta(returns, daily_returns(benchmark.frame.Close)) if benchmark is not None and not benchmark.frame.empty else float("nan")
@@ -372,7 +374,7 @@ def _portfolio_data(start: date, end: date, tickers: list[str]) -> tuple[pd.Data
 
 def render_portfolio(start: date, end: date) -> None:
     title("PORTFOLIO / ALLOCATION", "Portfolio optimizer", "Explore long-only historical allocations, risk trade-offs and diversification across Indian equities.")
-    options = list(DEFAULT_TICKERS.values())[:-1]
+    options = list(EQUITY_TICKERS)
     selected = st.multiselect("Assets", options, default=options[:3])
     if len(selected) < 2:
         st.info("Select at least two stocks to calculate portfolio risk and efficient allocations.")
@@ -452,16 +454,17 @@ def render_portfolio(start: date, end: date) -> None:
 
 
 def render_risk(market: MarketData | None, start: date, end: date) -> None:
-    title("RISK / DISTRIBUTION", "Risk analytics", "Return distribution, tail risk and co-movement with the NIFTY 50 benchmark.")
+    benchmark_name = "synthetic market index" if PUBLIC_DEMO else "NIFTY 50 benchmark"
+    title("RISK / DISTRIBUTION", "Risk analytics", f"Return distribution, tail risk and co-movement with the {benchmark_name}.")
     if market is None or market.frame.empty:
         st.info("Load market bars to calculate risk statistics.")
         return
     returns = daily_returns(market.frame.Close)
     stats = performance_metrics(returns)
     benchmark = None
-    if market.ticker != "^NSEI":
+    if market.ticker != BENCHMARK_TICKER:
         try:
-            benchmark = cached_market_data("^NSEI", start, end, 0)
+            benchmark = cached_market_data(BENCHMARK_TICKER, start, end, 0)
         except Exception:
             pass
     beta_value = beta(returns, daily_returns(benchmark.frame.Close)) if benchmark is not None and not benchmark.frame.empty else float("nan")
@@ -470,7 +473,7 @@ def render_risk(market: MarketData | None, start: date, end: date) -> None:
     columns[1].metric("Maximum drawdown", percent(float(stats["max_drawdown"])))
     columns[2].metric("95% historical VaR", percent(float(stats["historical_var"])))
     columns[3].metric("95% historical CVaR", percent(float(stats["historical_cvar"])))
-    columns[4].metric("Beta vs NIFTY 50", number(beta_value))
+    columns[4].metric("Beta vs synthetic index" if PUBLIC_DEMO else "Beta vs NIFTY 50", number(beta_value))
     left, right = st.columns([1.1, 1])
     with left:
         st.subheader("Daily return distribution")
@@ -488,29 +491,38 @@ def render_risk(market: MarketData | None, start: date, end: date) -> None:
         fig.update_yaxes(title="From prior peak (%)")
         st.plotly_chart(style_plot(fig, 330), width="stretch", key="risk_drawdown")
     st.subheader("Metric definitions")
-    st.markdown("**Historical VaR (95%)** is the 5th percentile loss cutoff of observed daily returns. **CVaR** is the mean loss among observations at or beyond that cutoff. **Beta** is sample covariance with NIFTY 50 divided by NIFTY 50 sample variance. `^NSEI` is a price index, not a total-return index. These backward-looking estimates can miss regime changes and tail events.")
+    benchmark_note = ("The comparison index is synthetic and generated with the same seeded demo process."
+                      if PUBLIC_DEMO else "Beta is sample covariance with NIFTY 50 divided by NIFTY 50 sample variance. `^NSEI` is a price index, not a total-return index.")
+    st.markdown("**Historical VaR (95%)** is the 5th percentile loss cutoff of observed daily returns. **CVaR** is the mean loss among observations at or beyond that cutoff. " + benchmark_note + " These backward-looking estimates can miss regime changes and tail events.")
 
 
 def render_reports() -> None:
     title("REFERENCE / AUDIT TRAIL", "Reports & methodology", "Definitions, assumptions and reproducibility notes for the analytics in QuantScope.")
     st.subheader("Return and risk conventions")
-    formulas = pd.DataFrame([
-        ("Simple daily return", "rₜ = Pₜ / Pₜ₋₁ − 1", "Adjusted closing prices; first observation omitted."),
+    formulas = [
+        ("Simple daily return", "rₜ = Pₜ / Pₜ₋₁ − 1", "Adjusted closes; first observation omitted."),
         ("Cumulative return", "∏ₜ(1 + rₜ) − 1", "Geometric compounding."),
-        ("CAGR", "(∏ₜ(1 + rₜ))^(252 / n) − 1", "252 sessions/year; not meaningful for nonpositive terminal wealth."),
-        ("Annualized volatility", "sample σ(r) × √252", "Historical sample standard deviation."),
-        ("Sharpe", "mean(r − r_f) / sample σ(r − r_f) × √252", "Daily equivalent of configured annual risk-free rate; zero by default."),
-        ("Sortino", "mean(r − r_f) / downside RMS × √252", "Downside RMS includes only negative excess returns."),
-        ("Maximum drawdown", "min(wealth / prior peak − 1)", "Includes initial wealth of 1 as the starting peak."),
+        ("CAGR", "(∏ₜ(1 + rₜ))^(252 / n) − 1", "252 sessions per year; undefined for nonpositive terminal wealth."),
+        ("Annualized volatility", "sample σ(r) × √252", "Sample standard deviation of daily returns."),
+        ("Sharpe", "mean(r − r_f) / sample σ(r − r_f) × √252", "Zero risk-free rate by default."),
+        ("Sortino", "mean(r − r_f) / downside RMS × √252", "Downside RMS uses negative excess returns."),
+        ("Maximum drawdown", "min(wealth / prior peak − 1)", "Initial wealth of 1 is the starting peak."),
         ("Historical VaR / CVaR", "−Q₀.₀₅(r); −mean(r | r ≤ Q₀.₀₅)", "Positive loss magnitudes at 95% confidence."),
-        ("Beta", "cov(r_asset, r_market) / var(r_market)", "Sample estimates on aligned daily sessions."),
-    ], columns=["Measure", "Formula", "Assumptions"])
-    st.dataframe(formulas, hide_index=True, width="stretch")
+        ("Beta", "cov(r_asset, r_market) / var(r_market)", "Sample estimates on aligned sessions."),
+    ]
+    for measure, formula, assumption in formulas:
+        st.markdown(f"**{measure}** · `{formula}`  \n{assumption}")
     st.subheader("Data and model controls")
-    st.markdown("""
-- Yahoo Finance daily bars are requested using `auto_adjust=True`. This adjusts OHLC for splits and distributions as provided by the source. The service is unofficial and may limit access; users must review its terms and applicable exchange data policies.
-- `^NSEI` is a price index, not a total-return index; comparisons against distribution-adjusted stocks are not perfectly apples-to-apples.
-- Missing price bars are dropped, duplicate dates keep the last row, and invalid OHLC bars are removed. The SQLite cache stores normalized bars locally for six hours by default. Data coverage is not guaranteed.
+    source_note = ("- Public demo prices are deterministic generated weekdays. They are synthetic, contain no exchange holidays or corporate actions, and are not market evidence. No provider data is requested or stored."
+                   if PUBLIC_DEMO else "- Yahoo Finance daily bars are requested using `auto_adjust=True`. The source is unofficial; review provider and exchange terms before redistribution.")
+    benchmark_note = ("- The public demo benchmark is a seeded synthetic path, not the NIFTY 50 or any investable index."
+                      if PUBLIC_DEMO else "- `^NSEI` is a price index, not a total-return index; comparisons against distribution-adjusted stocks are not perfectly apples-to-apples.")
+    cache_note = ("- Public synthetic data is generated in memory. Uploaded CSVs and replay state are not written to shared storage."
+                  if PUBLIC_DEMO else "- Missing price bars are dropped, duplicate dates keep the last row, and invalid OHLC bars are removed. The SQLite cache stores normalized bars locally for six hours by default. Data coverage is not guaranteed.")
+    st.markdown(f"""
+{source_note}
+{benchmark_note}
+{cache_note}
 - Direction label at close *t*: 1 when adjusted close at *t+1* is greater than close at *t*. All features are trailing and causal; the label is shifted forward exactly one session.
 - Train/validation/test split is chronological with one-row gaps to keep next-session labels from crossing split boundaries. Validation F1 selects the model. Final test results are reported separately and are not used for selection.
 - Logistic regression standardization is inside an sklearn pipeline fit on training rows. Random Forest and Gradient Boosting use tree splits without scaling. A majority classifier is the baseline.
@@ -524,6 +536,10 @@ def render_reports() -> None:
 
 
 def main() -> None:
+    if PUBLIC_DEMO:
+        st.info("**Public synthetic demo** · Instrument prices and benchmark paths are deterministic generated data, not real market data or research evidence. No live provider is queried. Uploaded files and replay state stay in this browser session and are not saved to a shared database.")
+        with st.expander("Quick start · 30 seconds"):
+            st.markdown("1. Pick one of the 14 workspaces in the sidebar.\n2. Explore seeded demo prices in Overview, Research, Portfolio, and Stress.\n3. In Market Time Machine, create a replay and place a virtual order; reset the browser session to clear it.\n4. News analysis has no bundled headlines. Upload a CSV only when you have rights to use its contents.")
     page, start, end, market = sidebar()
     if page == "Market Overview":
         render_overview(market)
@@ -554,7 +570,9 @@ def main() -> None:
     elif page == "Research Reports":
         render_research_reports(market, start, end)
     st.divider()
-    st.caption("QuantScope · Educational analytics · Market data is delayed or historical and subject to provider availability.")
+    footer = ("QuantScope · Synthetic public demo · Not market data, investment research, or a forecast"
+              if PUBLIC_DEMO else "QuantScope · Educational analytics · Market data is delayed or historical and subject to provider availability.")
+    st.caption(footer)
 
 
 if __name__ == "__main__":

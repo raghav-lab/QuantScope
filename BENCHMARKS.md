@@ -21,8 +21,26 @@ The full-window 20/50 moving-average descriptive backtest lagged gross buy-and-h
 
 The retained single-machine run recorded 0.76–1.35 seconds for initial provider calls and 0.006–0.010 seconds for immediate SQLite reads, a measured 118×–217× ratio. This one warm-cache timing is machine, network, provider, and window specific; it is not a service-level or capacity claim.
 
+## Production-readiness performance comparison
+
+`scripts/performance_probe.py` runs a repeatable seed-1701 synthetic workload. The baseline was checked out from commit `2ceea4d` and the optimized result from this branch on the same Python 3.13.2 environment and machine. Each revision was measured in three sequential runs; the table reports the median wall-clock milliseconds. Use these as a local comparison, not a capacity estimate.
+
+| Workload | Baseline | Optimized | Change |
+|---|---:|---:|---:|
+| App process start to health | 562.8 ms | 626.1 ms | +63.3 ms |
+| Dashboard first content | 2,514.8 ms | 2,614.3 ms | +99.5 ms |
+| Sampled app RSS | 228.0 MB | 217.5 MB | −10.5 MB |
+| Train and evaluate 800 rows, 19 features | 883.8 ms | 888.6 ms | +4.8 ms |
+| One-row prediction, mean of 100 | 14.0293 ms | 15.9582 ms | +1.9289 ms |
+| Replay 4 assets across 50 sessions | 2,139.8 ms | 191.5 ms | 91.1% lower (11.2×) |
+| Stress 2,500 paths × 21 sessions | 12.7 ms | 13.1 ms | +0.4 ms |
+| SQLite write 800 rows | 15.2 ms | 15.8 ms | +0.6 ms |
+| SQLite read 800 rows | 6.4 ms | 7.4 ms | +1.0 ms |
+
+The replay workload was the measured optimization target. It reuses bounded same-session slices and point-in-time adjusted signal data and avoids fitting the ML competitor before its warm-up data exists. All three replay measurements improved substantially, from 2,101.0–2,162.0 ms before to 186.5–200.4 ms after. The remaining metrics varied between runs; no improvements are claimed for them. Process RSS is sampled rather than continuously profiled. Browser startup, hardware, operating-system scheduling, and process timing affect these measurements. They are local engineering benchmarks, not hosted service performance or a capacity claim.
+
 ## Upgrade evaluation status
 
 The prior holdout informed development and is not reused as a new independent estimate. No later daily price session was available in the requested time window, and no licensed news archive was supplied. Therefore there are no new claims for reliability-aware strategy returns, abstention gains, sentiment lift, or upgraded model accuracy. Threshold selection, stress math, alignment, and accounting are tested with isolated synthetic fixtures, but those tests are not market performance results.
 
-This run did not record peak memory usage or whole-dashboard/model-training runtime. No such figures are claimed. Rerun the data experiment on a genuinely new period after it becomes available and before tuning against it if a fresh evaluation is required.
+No new market-performance result is claimed. The measurements above cover synthetic engineering workloads only. Rerun the data experiment on a genuinely new period after it becomes available and before tuning against it if a fresh evaluation is required.
