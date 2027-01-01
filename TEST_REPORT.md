@@ -29,4 +29,4 @@ The dependency audit completed with one known unfixed finding: Pillow 13.0.0, CV
 
 `docker build -t quantscope:production-readiness .` passed. A local container launched with `QUANTSCOPE_ENTRYPOINT=public_demo.py` returned HTTP 200 and body `ok` from `/_stcore/health`; Playwright confirmed the synthetic-demo banner and Market Time Machine rendered without a Streamlit exception. The container was stopped afterward. This was a local check, not a hosted deployment.
 
-The existing CI matrix targets Python 3.11 and 3.12 and runs dependency audit, pytest, and compilation. GitHub Actions results for this production-readiness change will be recorded after its commit is pushed.
+The CI matrix targets Python 3.11 and 3.12 and runs dependency audit, pytest, and compilation. All four push and pull-request jobs passed for [PR #2](https://github.com/raghav-lab/QuantScope/pull/2), which was merged into `main` on 1 January 2027.

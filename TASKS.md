@@ -29,10 +29,10 @@ Research-platform baseline: merged as `2ceea4d` on `main`.
 - [x] Keep public replay, cache, and uploads isolated from durable local databases and other browser sessions.
 - [x] Exercise all 14 pages at 1440, 1280, 768, and 390 pixel widths; check overflow, browser errors, and Streamlit exceptions.
 - [x] Run actual SHAP inference for Logistic Regression, Random Forest, and Gradient Boosting and actual CPU FinBERT inference with normalized outputs.
-- [x] Benchmark the identical seeded workload against baseline commit `2ceea4d`; record the replay improvement and unchanged surrounding measurements.
+- [x] Benchmark the identical seeded workload against baseline commit `2ceea4d`; record the replay improvement and the remaining workload medians without broader claims.
 - [x] Tighten optional model dependency floors after the advisory audit; document the one unfixed Pillow finding.
 - [x] Add a public deployment guide for Streamlit Community Cloud and Docker.
-- [ ] Run final local and GitHub Actions checks, publish the authorized PR, and merge after checks pass.
+- [x] Run final local and GitHub Actions checks, publish the authorized PR, and merge after checks pass.
 - [ ] Complete Streamlit sign-in and GitHub repository authorization, then deploy and record the verified URL.
 
 ## Research integrity gates
