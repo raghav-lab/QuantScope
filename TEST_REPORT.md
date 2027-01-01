@@ -9,7 +9,7 @@ python -m compileall -q app.py quantscope scripts tests
 python -m pytest -q
 ```
 
-The full suite passed **64 tests** on 1 January 2027 (Python 3.13.2). It covers the existing analytics, backtest, optimizer, and ML behavior plus replay accounting, persistence and deterministic resume, future-data mutation, validation boundaries, raw CSV safety, drift and matured-outcome metrics, explanation fallbacks, timestamped news alignment and A/B/C splits, seeded stress paths, report exports, and Streamlit navigation. GitHub Actions is configured for Python 3.11 and 3.12; its feature-branch result is recorded separately after push.
+The full suite passed **65 tests** on 1 January 2027 (Python 3.13.2). It covers the existing analytics, backtest, optimizer, and ML behavior plus replay accounting, persistence and deterministic resume, future-data mutation, validation boundaries, raw CSV safety, drift and matured-outcome metrics, explanation fallbacks and additive waterfalls, timestamped news alignment and A/B/C splits, seeded stress paths, report exports, and Streamlit navigation. The pushed feature branch and pull request both passed GitHub Actions on Python 3.11 and 3.12 after the workflow upgraded its setuptools build tooling.
 
 ## Browser checks
 

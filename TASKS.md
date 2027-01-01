@@ -20,8 +20,8 @@ Branch: `feature/research-platform-upgrade`
 - [x] Documentation: architecture, methodology, data sources, benchmarks, validation, limitations, changelog, interview prep, and verified resume bullets.
 - [x] Security and dependency audit; the only remaining finding is the documented Pillow advisory with no patched compatible release available.
 - [x] Run local tests, browser checks, and Docker build/health.
-- [ ] Push the feature branch and verify both GitHub Actions matrix jobs.
-- [ ] Review for regressions, then merge to `main` only after all relevant checks pass.
+- [x] Push the feature branch and verify both GitHub Actions matrix jobs.
+- [x] Review for regressions and merge to `main` after all relevant checks passed.
 
 ## Research integrity gates
 
