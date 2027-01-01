@@ -1,6 +1,6 @@
 # Test and verification report
 
-Verified on 1 January 2027, Python 3.13.2, from the production-readiness branch. The public demo path was tested with isolated temporary state.
+Verified on 1 January 2027, Python 3.13.2. This report keeps the earlier research-platform baseline and adds the comprehensive UI redesign results below. The public demo path was tested with isolated temporary state.
 
 ## Automated checks
 
@@ -11,15 +11,15 @@ QUANTSCOPE_RUN_MODEL_INTEGRATION=1 .venv/bin/python -m pytest -q
 .venv/bin/python scripts/dependency_audit.py
 ```
 
-Compilation passed. The standard suite passed **70 tests**, with two opt-in model-integration checks skipped. The final full opt-in run passed **72 tests** in 17.76 seconds. It ran actual SHAP 0.54.1 inference for Logistic Regression, Random Forest, and Gradient Boosting, including local additivity, output units, waterfalls, and global importance. It also ran CPU FinBERT inference using Transformers 5.27.1 and PyTorch 2.16.0 for positive, negative, and neutral example sentences and checked normalized probabilities. The FinBERT test is an inference smoke check, not a model-accuracy or financial-news result.
+The earlier research-platform baseline passed **70 standard tests** and **72 tests** with both optional integrations enabled. The final UI redesign passed compilation and **73 standard tests**, with two optional model-integration checks skipped. The full opt-in run passed **75 tests**. It ran actual SHAP inference for Logistic Regression, Random Forest, and Gradient Boosting, including local additivity, output units, waterfalls, and global importance. It also ran CPU FinBERT inference for positive, negative, and neutral example sentences and checked normalized probabilities. The FinBERT test is an inference smoke check, not a model-accuracy or financial-news result.
 
 Other coverage includes synthetic-data determinism and bounds, provider-call prevention in public mode, separate in-memory replay sessions, replay accounting and deterministic resume, future-data mutation, validation boundaries, CSV safety, drift and matured-outcome metrics, timestamped news alignment, seeded stress paths, exports, and Streamlit navigation.
 
 ## Browser checks
 
-Playwright Chromium exercised all 14 dashboard destinations at 1440, 1280, 768, and 390 pixel widths (56 page/viewport combinations). There were no horizontal overflows, browser page errors, or visible Streamlit exceptions. A separate two-context check confirmed that replay state and an uploaded CSV filename from one browser session did not appear in another; public mode created no files in its isolated `QUANTSCOPE_HOME`.
+The earlier public-demo baseline exercised all 14 dashboard destinations at four widths (56 page/viewport combinations). The redesign sweep exercised all 16 destinations at **eight requested sizes** (128 page/viewport combinations): 1920×1080, 1440×900, 1366×768, 1280×800, 1024×768, 768×1024, 390×844, and 360×800. It found no horizontal overflows, heading overflows, mobile sidebar overlays, browser errors, or Streamlit exceptions.
 
-Fresh desktop and mobile screenshots are in `docs/screenshots/`. A representative synthetic public-demo page is shown; the visible banner identifies generated prices. Browser checks are smoke coverage of navigation and layout, not exhaustive verification of every control combination.
+The workflow journey passed onboarding Next/Previous/Skip/Restart, Beginner/Advanced switching, Quick Start, replay persistence after refresh, session isolation, pending order and next-session fill, Human vs AI comparison, strategy backtest, stress simulation, PDF/CSV downloads, and mobile navigation. Desktop/mobile screenshots are in `docs/screenshots/ui-redesign-after/`; matching baseline images are in `docs/screenshots/ui-redesign-before/`. Screenshots were reviewed visually after the final responsive and date-axis changes. These are browser smoke checks, not exhaustive verification of every possible control combination.
 
 ## Dependency audit
 
@@ -27,6 +27,6 @@ The dependency audit completed with one known unfixed finding: Pillow 13.0.0, CV
 
 ## Docker and continuous integration
 
-`docker build -t quantscope:production-readiness .` passed. A local container launched with `QUANTSCOPE_ENTRYPOINT=public_demo.py` returned HTTP 200 and body `ok` from `/_stcore/health`; Playwright confirmed the synthetic-demo banner and Market Time Machine rendered without a Streamlit exception. The container was stopped afterward. This was a local check, not a hosted deployment.
+`docker build -t quantscope:production-readiness .` passed for the earlier baseline. The final redesign image `quantscope:ui-redesign` also built successfully. Its `public_demo.py` container reported healthy, returned `ok` from `/_stcore/health`, and passed a Playwright check for the redesigned dashboard heading, generated-market label, and practice-mode banner. The container was stopped afterward. This was a local check, not a hosted deployment.
 
 The CI matrix targets Python 3.11 and 3.12 and runs dependency audit, pytest, and compilation. All four push and pull-request jobs passed for [PR #2](https://github.com/raghav-lab/QuantScope/pull/2), which was merged into `main` on 1 January 2027.
