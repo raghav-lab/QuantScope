@@ -1,6 +1,6 @@
 # QuantScope research platform upgrade
 
-Branch: `feature/research-platform-upgrade`
+Research-platform baseline: merged as `2ceea4d` on `main`.
 
 ## Baseline
 
@@ -23,6 +23,18 @@ Branch: `feature/research-platform-upgrade`
 - [x] Push the feature branch and verify both GitHub Actions matrix jobs.
 - [x] Review for regressions and merge to `main` after all relevant checks passed.
 
+## Public-demo production readiness
+
+- [x] Add a separately selectable, deterministic public demo with synthetic-only bars and no provider calls.
+- [x] Keep public replay, cache, and uploads isolated from durable local databases and other browser sessions.
+- [x] Exercise all 14 pages at 1440, 1280, 768, and 390 pixel widths; check overflow, browser errors, and Streamlit exceptions.
+- [x] Run actual SHAP inference for Logistic Regression, Random Forest, and Gradient Boosting and actual CPU FinBERT inference with normalized outputs.
+- [x] Benchmark the identical seeded workload against baseline commit `2ceea4d`; record the replay improvement and unchanged surrounding measurements.
+- [x] Tighten optional model dependency floors after the advisory audit; document the one unfixed Pillow finding.
+- [x] Add a public deployment guide for Streamlit Community Cloud and Docker.
+- [ ] Run final local and GitHub Actions checks, publish the authorized PR, and merge after checks pass.
+- [ ] Complete Streamlit sign-in and GitHub repository authorization, then deploy and record the verified URL.
+
 ## Research integrity gates
 
 - Historical market bars and news must be bounded by the simulation clock.
@@ -30,5 +42,7 @@ Branch: `feature/research-platform-upgrade`
 - Validation may select thresholds; the final holdout must not.
 - Drift is evidence of changed input distributions, not proof of concept drift.
 - Historical news results remain unavailable unless timestamped licensed data is supplied.
-- Synthetic data is restricted to automated tests.
+- Public demo data is synthetic and prominently labeled; it is never used as evidence of market performance.
+- Public demo mode makes no market provider calls, invents no headlines, and disables durable replay storage.
+- Local provider rows, licensed news, credentials, user databases, and private screenshots are never committed.
 - Never commit raw provider data, local databases, credentials, or private screenshots.

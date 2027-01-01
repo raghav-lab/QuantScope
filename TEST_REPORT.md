@@ -1,30 +1,32 @@
 # Test and verification report
 
+Verified on 1 January 2027, Python 3.13.2, from the production-readiness branch. The public demo path was tested with isolated temporary state.
+
 ## Automated checks
 
-Run from the repository root with the local environment:
-
 ```bash
-python -m compileall -q app.py quantscope scripts tests
-python -m pytest -q
+.venv/bin/python -m compileall -q app.py public_demo.py quantscope scripts tests
+.venv/bin/python -m pytest -q
+QUANTSCOPE_RUN_MODEL_INTEGRATION=1 .venv/bin/python -m pytest -q
+.venv/bin/python scripts/dependency_audit.py
 ```
 
-The full suite passed **65 tests** on 1 January 2027 (Python 3.13.2). It covers the existing analytics, backtest, optimizer, and ML behavior plus replay accounting, persistence and deterministic resume, future-data mutation, validation boundaries, raw CSV safety, drift and matured-outcome metrics, explanation fallbacks and additive waterfalls, timestamped news alignment and A/B/C splits, seeded stress paths, report exports, and Streamlit navigation. The pushed feature branch and pull request both passed GitHub Actions on Python 3.11 and 3.12 after the workflow upgraded its setuptools build tooling.
+Compilation passed. The standard suite passed **70 tests**, with two opt-in model-integration checks skipped. The final full opt-in run passed **72 tests** in 17.76 seconds. It ran actual SHAP 0.54.1 inference for Logistic Regression, Random Forest, and Gradient Boosting, including local additivity, output units, waterfalls, and global importance. It also ran CPU FinBERT inference using Transformers 5.27.1 and PyTorch 2.16.0 for positive, negative, and neutral example sentences and checked normalized probabilities. The FinBERT test is an inference smoke check, not a model-accuracy or financial-news result.
+
+Other coverage includes synthetic-data determinism and bounds, provider-call prevention in public mode, separate in-memory replay sessions, replay accounting and deterministic resume, future-data mutation, validation boundaries, CSV safety, drift and matured-outcome metrics, timestamped news alignment, seeded stress paths, exports, and Streamlit navigation.
 
 ## Browser checks
 
-Playwright Chromium exercised all 14 sidebar destinations at 1440×1000 and confirmed that the visible Streamlit exception count and browser page errors stayed at zero. The mobile 390×844 viewport auto-collapsed the sidebar and had no horizontal overflow. Desktop and mobile screenshots in `docs/screenshots/` were captured against a clean local database with no market rows.
+Playwright Chromium exercised all 14 dashboard destinations at 1440, 1280, 768, and 390 pixel widths (56 page/viewport combinations). There were no horizontal overflows, browser page errors, or visible Streamlit exceptions. A separate two-context check confirmed that replay state and an uploaded CSV filename from one browser session did not appear in another; public mode created no files in its isolated `QUANTSCOPE_HOME`.
 
-Major flows exercised against an isolated SQLite fixture: create and resume a replay from a local synthetic raw CSV, queue a human BUY and advance the clock; render reliability and explanation charts, select Logistic Regression and render its additive waterfall while the nonadditive tree fallback is correctly labeled; run a seeded stress simulation and download its results; import locally generated timestamped fixture headlines, run the technical/sentiment/fused comparison, and download aligned sentiment; and download the PDF report. Fixture data stayed under `/tmp` and is not committed. These are browser smoke checks of key flows, not exhaustive testing of every control combination.
-
-## Optional dependencies
-
-The base environment tests the logistic explanation and tree perturbation fallbacks. SHAP and FinBERT are optional and were not installed for this run, so their external-model inference paths are not claimed as executed. ReportLab PDF generation was exercised locally.
+Fresh desktop and mobile screenshots are in `docs/screenshots/`. A representative synthetic public-demo page is shown; the visible banner identifies generated prices. Browser checks are smoke coverage of navigation and layout, not exhaustive verification of every control combination.
 
 ## Dependency audit
 
-`scripts/dependency_audit.py` passes with one explicitly documented unresolved finding: Pillow 13.0.0 is affected by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), and no patched release was listed on 1 January 2027. QuantScope does not import `PIL.ImageMath`, process TIFF files, or call the affected ImageMath division/modulo operations. Pillow remains a Streamlit/ReportLab dependency. The audit script permits this exact finding only while the advisory lists no fix; new findings or a published fix fail the gate and require review.
+The dependency audit completed with one known unfixed finding: Pillow 13.0.0, CVE-2026-137940. No fix version was listed by the audit. QuantScope does not import `PIL.ImageMath` or accept TIFF files; the audit script allows this exact no-fix advisory and fails on additional findings or when a fixed version is published. Recheck after a Pillow fix becomes available.
 
-## Docker
+## Docker and continuous integration
 
-The final image built as `quantscope:research-platform-upgrade`. A local container returned HTTP 200 with body `ok` from `/_stcore/health`, and its Docker health status reached `healthy`. The test container was stopped afterward; this is not a deployment or provider-rights approval.
+`docker build -t quantscope:production-readiness .` passed. A local container launched with `QUANTSCOPE_ENTRYPOINT=public_demo.py` returned HTTP 200 and body `ok` from `/_stcore/health`; Playwright confirmed the synthetic-demo banner and Market Time Machine rendered without a Streamlit exception. The container was stopped afterward. This was a local check, not a hosted deployment.
+
+The existing CI matrix targets Python 3.11 and 3.12 and runs dependency audit, pytest, and compilation. GitHub Actions results for this production-readiness change will be recorded after its commit is pushed.

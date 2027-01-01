@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
@@ -44,6 +45,51 @@ def test_headline_preprocessing_company_linking_and_optional_finbert_injection()
                                     {"label": "neutral", "score": .1}]
     result = FinBertSentiment(predictor=fake).predict("A headline")
     assert result.label == "positive" and np.isclose(result.score, .7)
+
+
+def test_finbert_many_preserves_per_headline_results_for_injected_predictor():
+    calls = []
+
+    def fake(text, **kwargs):
+        calls.append(text)
+        label = "negative" if "loss" in text else "positive"
+        return [{"label": "positive", "score": .8 if label == "positive" else .1},
+                {"label": "negative", "score": .1 if label == "positive" else .8},
+                {"label": "neutral", "score": .1}]
+
+    results = FinBertSentiment(predictor=fake).predict_many(["growth", "loss", "growth"], batch_size=2)
+    assert [item.label for item in results] == ["positive", "negative", "positive"]
+    assert calls == ["growth", "loss", "growth"]
+
+
+def test_lazy_transformers_pipeline_uses_cpu_and_batches(monkeypatch):
+    import sys
+
+    pipeline_calls = []
+    model_calls = []
+
+    def pipeline(*args, **kwargs):
+        pipeline_calls.append((args, kwargs))
+
+        def predict(texts, **call_kwargs):
+            model_calls.append((texts, call_kwargs))
+            rows = texts if isinstance(texts, list) else [texts]
+            return [[{"label": "positive", "score": .8}, {"label": "negative", "score": .1},
+                     {"label": "neutral", "score": .1}] if "growth" in text else
+                    [{"label": "positive", "score": .1}, {"label": "negative", "score": .8},
+                     {"label": "neutral", "score": .1}] for text in rows]
+
+        return predict
+
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(pipeline=pipeline))
+    classifier = FinBertSentiment()
+    assert classifier._predictor is None and not pipeline_calls
+    results = classifier.predict_many(["growth", "loss", "growth"], batch_size=2)
+    assert pipeline_calls[0][1]["device"] == -1
+    assert pipeline_calls[0][1]["top_k"] is None
+    assert pipeline_calls[0][1]["trust_remote_code"] is False
+    assert [len(items) for items, _ in model_calls] == [2, 1]
+    assert [item.label for item in results] == ["positive", "negative", "positive"]
 
 
 def test_news_alignment_respects_close_weekends_holidays_and_as_of_clock():

@@ -6,9 +6,13 @@ secondaryBackgroundColor = "#111c2b"
 textColor = "#e7eef5"
 font = "sans serif"
 
+[browser]
+gatherUsageStats = false
+
 [server]
-headless = true
+enableCORS = true
+enableXsrfProtection = true
 maxUploadSize = 10
 
 [client]
-toolbarMode = "minimal"
+showErrorDetails = "none"

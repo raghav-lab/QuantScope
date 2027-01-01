@@ -17,6 +17,7 @@ from sklearn.preprocessing import StandardScaler
 
 from quantscope.analytics.indicators import rsi, technical_features
 from quantscope.analytics.metrics import performance_metrics
+from quantscope.config import BENCHMARK_TICKER, PUBLIC_DEMO
 from quantscope.ml.pipeline import make_dataset
 
 OWNER_HUMAN = "Human"
@@ -24,7 +25,7 @@ OWNER_ML = "ML strategy"
 OWNER_MA = "Moving-average crossover"
 OWNER_RSI = "RSI strategy"
 OWNER_HOLD = "Buy and hold"
-OWNER_NIFTY = "NIFTY 50 benchmark"
+OWNER_NIFTY = "Synthetic market index benchmark" if PUBLIC_DEMO else "NIFTY 50 benchmark"
 DEFAULT_OWNERS = (OWNER_HUMAN, OWNER_ML, OWNER_MA, OWNER_RSI, OWNER_HOLD, OWNER_NIFTY)
 BAR_COLUMNS = ("Open", "High", "Low", "Close", "Volume")
 
@@ -302,18 +303,26 @@ class ReplayEngine:
                 "costs": float(portfolio["costs"])})
 
     def _queue_strategy_orders(self, day: pd.Timestamp) -> None:
-        investable = [ticker for ticker in self.available_tickers if ticker != "^NSEI"]
+        investable = [ticker for ticker in self.available_tickers if ticker != BENCHMARK_TICKER]
+        bars_by_ticker: dict[str, pd.DataFrame] = {}
+        signals_by_ticker: dict[str, pd.DataFrame] = {}
+        for ticker in self.available_tickers:
+            bars = self.market[ticker].loc[self.market[ticker].index <= day]
+            if bars.empty or day not in bars.index:
+                continue
+            bars_by_ticker[ticker] = bars
+            signals_by_ticker[ticker] = self._point_in_time_adjusted(bars)
         for owner in (OWNER_ML, OWNER_MA, OWNER_RSI, OWNER_HOLD, OWNER_NIFTY):
             portfolio = self.portfolios[owner]
             for ticker in self.available_tickers:
-                if owner == OWNER_NIFTY and ticker != "^NSEI":
+                if owner == OWNER_NIFTY and ticker != BENCHMARK_TICKER:
                     continue
-                if owner != OWNER_NIFTY and ticker == "^NSEI":
+                if owner != OWNER_NIFTY and ticker == BENCHMARK_TICKER:
                     continue
-                bars = self.market[ticker].loc[self.market[ticker].index <= day]
-                if bars.empty or day not in bars.index:
+                bars = bars_by_ticker.get(ticker)
+                if bars is None:
                     continue
-                desired = self._desired_position(owner, bars)
+                desired = self._desired_position(owner, bars, signal_bars=signals_by_ticker[ticker])
                 held = portfolio["holdings"].get(ticker, 0.0)
                 pending = [self._order_by_id(order_id) for order_id in self.pending_order_ids]
                 has_queued = any(o["owner"] == owner and o["ticker"] == ticker for o in pending)
@@ -330,13 +339,12 @@ class ReplayEngine:
                     order = self._new_order(owner, ticker, "SELL", float(held), day)
                     self._emit("strategy_order_queued", order.copy())
 
-    def _desired_position(self, owner: str, bars: pd.DataFrame) -> bool:
-        signal_bars = self._point_in_time_adjusted(bars)
+    def _desired_position(self, owner: str, bars: pd.DataFrame,
+                          *, signal_bars: pd.DataFrame | None = None) -> bool:
+        if owner in {OWNER_HOLD, OWNER_NIFTY}:
+            return True
+        signal_bars = signal_bars if signal_bars is not None else self._point_in_time_adjusted(bars)
         close = signal_bars["Close"]
-        if owner == OWNER_HOLD:
-            return True
-        if owner == OWNER_NIFTY:
-            return True
         if owner == OWNER_MA:
             if len(close) < self.config.ma_slow:
                 return False
@@ -351,6 +359,11 @@ class ReplayEngine:
                     state = False
             return state
         if owner == OWNER_ML:
+            # The 50-session moving-average feature and the next-close label
+            # remove roughly 50 rows. Skip feature construction until the
+            # configured minimum can possibly be satisfied.
+            if len(signal_bars) - 50 < self.config.ml_min_train:
+                return False
             try:
                 features, target = make_dataset(signal_bars)
                 current = technical_features(signal_bars).reindex(columns=features.columns).iloc[[-1]]
@@ -374,19 +387,31 @@ class ReplayEngine:
         earlier prices. Only action rows present in the bounded input are used.
         The trade ledger continues to use raw prices and explicit cash actions.
         """
+        splits = (pd.to_numeric(bars["Stock Splits"], errors="coerce").fillna(0.0)
+                 if "Stock Splits" in bars else pd.Series(0.0, index=bars.index))
+        dividends = (pd.to_numeric(bars["Dividends"], errors="coerce").fillna(0.0)
+                     if "Dividends" in bars else pd.Series(0.0, index=bars.index))
+        split_mask = splits.ne(0.0) & splits.ne(1.0)
+        action_positions = np.flatnonzero((split_mask | dividends.gt(0.0)).to_numpy())
+        if len(action_positions) == 0:
+            return bars
         result = bars.copy()
-        for date, action in result.iterrows():
-            prior = result.index < date
-            ratio = float(action.get("Stock Splits", 0.0))
-            if ratio and ratio != 1.0 and prior.any():
-                result.loc[prior, ["Open", "High", "Low", "Close"]] /= ratio
-                result.loc[prior, "Volume"] *= ratio
-            dividend = float(action.get("Dividends", 0.0))
-            if dividend > 0 and prior.any():
-                prior_close = float(result.loc[prior, "Close"].iloc[-1])
-                if prior_close > dividend > 0:
-                    factor = (prior_close - dividend) / prior_close
-                    result.loc[prior, ["Open", "High", "Low", "Close"]] *= factor
+        price_columns = ["Open", "High", "Low", "Close"]
+        for position in action_positions:
+            if position == 0:
+                continue
+            ratio = float(splits.iloc[position])
+            if ratio and ratio != 1.0:
+                result.iloc[:position, result.columns.get_indexer(price_columns)] /= ratio
+                volume_column = result.columns.get_loc("Volume")
+                result.iloc[:position, volume_column] *= ratio
+            dividend = float(dividends.iloc[position])
+            if dividend > 0.0:
+                prior_close = float(result["Close"].iloc[position - 1])
+                if prior_close > dividend:
+                    result.iloc[:position, result.columns.get_indexer(price_columns)] *= (
+                        (prior_close - dividend) / prior_close
+                    )
         return result
 
     def _new_order(self, owner: str, ticker: str, side: str, shares: float, placed_on: pd.Timestamp) -> dict[str, Any]:

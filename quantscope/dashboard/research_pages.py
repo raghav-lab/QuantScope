@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from importlib.util import find_spec
 import json
 from datetime import date, timedelta
 
@@ -14,9 +15,10 @@ import streamlit as st
 from sklearn.metrics import accuracy_score, brier_score_loss, f1_score
 
 from quantscope.analytics.indicators import technical_features
-from quantscope.config import DB_PATH, DEFAULT_TICKERS
+from quantscope.config import (BENCHMARK_TICKER, DB_PATH, DEFAULT_TICKERS,
+                               EQUITY_TICKERS, PUBLIC_DEMO)
 from quantscope.dashboard.components import COLORS, money, number, percent, style_plot, title
-from quantscope.data.market_data import get_market_data, get_replay_market_data
+from quantscope.data.market_data import get_active_market_data, get_active_replay_market_data
 from quantscope.data.replay_import import import_raw_replay_csv
 from quantscope.ml.explainability import (explain_local, global_importance,
     plain_english_explanation, waterfall_components)
@@ -37,12 +39,12 @@ from quantscope.simulation.store import ReplayStore
 
 @st.cache_data(ttl=900, show_spinner=False)
 def _cached_adjusted(ticker: str, start: date, end: date) -> pd.DataFrame:
-    return get_market_data(ticker, start, end).frame
+    return get_active_market_data(ticker, start, end).frame
 
 
 @st.cache_data(ttl=900, show_spinner=False)
 def _cached_raw(ticker: str, start: date, end: date) -> pd.DataFrame:
-    return get_replay_market_data(ticker, start, end).frame
+    return get_active_replay_market_data(ticker, start, end).frame
 
 
 def _evaluate(bars: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, object], dict[str, object]]:
@@ -123,10 +125,11 @@ def _autoplay_fragment() -> None:
 
 def render_time_machine(start: date, end: date) -> None:
     title("SIMULATION / FLAGSHIP", "Market Time Machine",
-          "Replay unadjusted historical sessions, place virtual orders, and compare with point-in-time strategies.")
-    store = ReplayStore(DB_PATH)
+          ("Replay reproducible synthetic sessions, place virtual orders, and compare point-in-time strategies."
+           if PUBLIC_DEMO else "Replay unadjusted historical sessions, place virtual orders, and compare with point-in-time strategies."))
+    store = None if PUBLIC_DEMO else ReplayStore(DB_PATH)
     with st.expander("Create or resume a replay", expanded=st.session_state.get("replay_engine") is None):
-        saved = store.list_sessions()
+        saved = store.list_sessions() if store is not None else pd.DataFrame()
         saved_ids = saved.session_id.tolist() if not saved.empty else []
         if saved_ids:
             selected = st.selectbox("Saved replay session", saved_ids,
@@ -135,10 +138,12 @@ def render_time_machine(start: date, end: date) -> None:
                 st.session_state["replay_engine"] = store.load(selected)
                 st.session_state["replay_playing"] = False
         with st.form("create_replay"):
-            choices = list(DEFAULT_TICKERS.values())[:-1]
-            tickers = st.multiselect("Indian equities", choices, default=choices[:3], key="replay_tickers")
-            include_nifty = st.checkbox("Include NIFTY 50 benchmark", value=True)
-            start_floor = max(date(2000, 1, 1), start)
+            choices = list(EQUITY_TICKERS)
+            tickers = st.multiselect("Synthetic equities" if PUBLIC_DEMO else "Indian equities",
+                                     choices, default=choices[:3], key="replay_tickers")
+            include_nifty = st.checkbox("Include synthetic market index" if PUBLIC_DEMO
+                                        else "Include NIFTY 50 benchmark", value=True)
+            start_floor = max(date(2020 if PUBLIC_DEMO else 2000, 1, 1), start)
             latest = max(start_floor + timedelta(days=1), end)
             first_date = st.date_input("Simulation start", value=max(start_floor, latest - timedelta(days=365 * 2)),
                                        min_value=start_floor, max_value=latest - timedelta(days=1))
@@ -153,7 +158,7 @@ def render_time_machine(start: date, end: date) -> None:
             if not tickers:
                 st.error("Select at least one stock.")
             else:
-                selected_tickers = [*tickers, *( ["^NSEI"] if include_nifty else [])]
+                selected_tickers = [*tickers, *([BENCHMARK_TICKER] if include_nifty else [])]
                 snapshots = {}
                 failures = []
                 with st.spinner("Loading raw bars and dated corporate actions…"):
@@ -187,9 +192,12 @@ def render_time_machine(start: date, end: date) -> None:
 
     engine = st.session_state.get("replay_engine")
     if engine is None:
-        st.info("Choose raw market data and a starting date above to begin. The replay is persisted in local SQLite.")
+        st.info("Choose synthetic demo bars and a start date above to begin. Replay state stays in this browser session." if PUBLIC_DEMO
+                else "Choose raw market data and a starting date above to begin. The replay is persisted in local SQLite.")
         return
-    st.caption(f"Session `{engine.session_id}` · raw prices plus explicit ex-date corporate actions · seed {engine.config.seed}")
+    st.caption(f"Session `{engine.session_id[:8]}` · " +
+               ("synthetic daily bars · browser-session memory only · seed " if PUBLIC_DEMO
+                else "raw prices plus explicit ex-date corporate actions · seed ") + str(engine.config.seed))
     row = st.columns([1, 1, 1, 1.5, 1.2, 1.2])
     period = row[0].selectbox("Step", ["day", "week", "month"], key="replay_period")
     if row[1].button("Advance", type="primary", width="stretch"):
@@ -206,7 +214,7 @@ def render_time_machine(start: date, end: date) -> None:
         engine = replayed
     st.caption("Orders entered at today's close queue for the next available session open. Unavailable ticker sessions remain queued until that ticker next trades.")
     orders = st.columns([1.5, 1, 1, 1])
-    ticker = orders[0].selectbox("Order ticker", [name for name in engine.available_tickers if name != "^NSEI"])
+    ticker = orders[0].selectbox("Order ticker", [name for name in engine.available_tickers if name != BENCHMARK_TICKER])
     side = orders[1].selectbox("Side", ["BUY", "SELL"])
     quantity = orders[2].number_input("Shares", min_value=0.01, value=1.0, step=1.0)
     if orders[3].button("Queue order", type="primary"):
@@ -220,6 +228,9 @@ def render_time_machine(start: date, end: date) -> None:
     else:
         _draw_replay(engine)
     with st.expander("Replay integrity and performance notes"):
+        if PUBLIC_DEMO:
+            st.markdown("- Prices are seeded synthetic weekdays; no exchange holiday calendar or corporate actions are included.\n- Replay state, orders, and uploaded CSV content are held in this Streamlit browser session and are not saved to a shared database.\n- Orders fill at the next synthetic open, with configurable virtual costs and slippage. These demo paths are not market evidence.")
+            return
         st.markdown("""
 - Each strategy signal uses only bars through the replay close; order execution uses the next available raw open.
 - Model training and scaling are repeated from labels whose outcomes are known by the current close.
@@ -440,8 +451,10 @@ def render_explainability(market) -> None:
 
 
 def render_stress(start: date, end: date) -> None:
-    title("SIMULATION / PORTFOLIO RISK", "Black Swan Simulator", "Replay observed stress windows or layer transparent hypothetical shocks on sampled return paths.")
-    symbols = list(DEFAULT_TICKERS.values())[:-1]
+    title("SIMULATION / PORTFOLIO RISK", "Black Swan Simulator",
+          "Stress a reproducible synthetic portfolio with seeded return paths." if PUBLIC_DEMO
+          else "Replay observed stress windows or layer transparent hypothetical shocks on sampled return paths.")
+    symbols = list(EQUITY_TICKERS)
     tickers = st.multiselect("Portfolio assets", symbols, default=symbols[:3], key="stress_assets")
     if not tickers:
         st.info("Select one or more assets.")
@@ -464,7 +477,8 @@ def render_stress(start: date, end: date) -> None:
             return
         weights = pd.Series(allocation, dtype=float) / sum(allocation.values())
         left, right = st.columns(2)
-        scenario = left.selectbox("Scenario mode", ["Monte Carlo / bootstrap", "Historical replay"])
+        scenario_modes = ["Monte Carlo / bootstrap"] if PUBLIC_DEMO else ["Monte Carlo / bootstrap", "Historical replay"]
+        scenario = left.selectbox("Scenario mode", scenario_modes)
         method = right.selectbox("Return-path method", ["block_bootstrap", "historical_bootstrap", "correlated_normal"])
         if scenario == "Historical replay":
             available = []
@@ -601,6 +615,12 @@ def render_news(start: date, end: date) -> None:
         return
     try:
         news = import_news_csv(uploaded.getvalue(), source_timezone=timezone_name)
+        if PUBLIC_DEMO:
+            demo_symbols = set(DEFAULT_TICKERS.values())
+            unsupported = sorted(set(news.ticker) - demo_symbols)
+            if unsupported:
+                st.error("The public demo aligns uploads only to DEMO_EQ_A through DEMO_EQ_F or DEMO_INDEX. It does not request real company price data.")
+                return
         ticker = st.selectbox("Company", sorted(news.ticker.unique()))
         company_news = news.loc[news.ticker.eq(ticker)].copy()
         analyzed = analyze_headlines(company_news)
@@ -608,13 +628,19 @@ def render_news(start: date, end: date) -> None:
         left, right = st.columns([1, 1])
         left.metric("Imported headlines", len(analyzed))
         left.caption("Default classifier is an explainable lexicon baseline, not a finance-trained model.")
-        if right.button("Run optional FinBERT on imported headlines", type="primary"):
+        finbert_available = (not PUBLIC_DEMO and find_spec("transformers") is not None
+                             and find_spec("torch") is not None)
+        if finbert_available and right.button("Run optional FinBERT on imported headlines", type="primary"):
             with st.spinner("Loading the optional CPU model on explicit request…"):
                 try:
                     analyzed = analyze_headlines(company_news, FinBertSentiment())
                     st.session_state["news_analyzed"] = (upload_signature, ticker, analyzed)
                 except Exception as exc:
                     st.error(f"FinBERT unavailable: {exc}")
+        elif PUBLIC_DEMO:
+            right.caption("This hosted demo uses the transparent lexicon baseline. It does not download a language model or provide sample headlines.")
+        else:
+            right.caption("FinBERT is optional; install the `nlp` extra to enable the CPU model.")
         cached_news = st.session_state.get("news_analyzed")
         if cached_news and cached_news[0] == upload_signature and cached_news[1] == ticker:
             analyzed = cached_news[2]
