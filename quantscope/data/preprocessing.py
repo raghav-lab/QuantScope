@@ -10,6 +10,8 @@ import pandas as pd
 
 REQUIRED_COLUMNS = ("Open", "High", "Low", "Close", "Volume")
 TICKER_PATTERN = re.compile(r"^[A-Z0-9.^=_&-]{1,25}$")
+MAX_MARKET_CSV_BYTES = 10 * 1024 * 1024
+MAX_MARKET_CSV_ROWS = 50_000
 
 
 def validate_ticker(ticker: str) -> str:
@@ -71,10 +73,14 @@ def clean_ohlcv(frame: pd.DataFrame, *, adjusted: bool = False) -> pd.DataFrame:
 
 def csv_to_ohlcv(contents: bytes, ticker: str | None = None) -> tuple[str, pd.DataFrame]:
     """Parse an uploaded CSV; accepts Date as a column or the first index."""
+    if len(contents) > MAX_MARKET_CSV_BYTES:
+        raise ValueError("Market CSV exceeds the 10 MiB upload limit.")
     try:
         frame = pd.read_csv(pd.io.common.BytesIO(contents))
     except Exception as exc:
         raise ValueError(f"Could not read CSV: {exc}") from exc
+    if len(frame) < 1 or len(frame) > MAX_MARKET_CSV_ROWS:
+        raise ValueError("Market CSV must contain between 1 and 50,000 rows.")
     if "Ticker" in frame.columns:
         symbols = frame["Ticker"].dropna().astype(str).str.strip().str.upper().unique()
         if ticker is None:
@@ -92,5 +98,7 @@ def csv_to_ohlcv(contents: bytes, ticker: str | None = None) -> tuple[str, pd.Da
     if "Date" not in frame.columns:
         raise ValueError("CSV needs a Date column and Open, High, Low, Close, Volume fields.")
     frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
-    frame = frame.dropna(subset=["Date"]).set_index("Date")
+    if frame["Date"].isna().any():
+        raise ValueError("Market CSV contains invalid dates.")
+    frame = frame.set_index("Date")
     return symbol, clean_ohlcv(frame)

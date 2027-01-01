@@ -1,20 +1,11 @@
 # QuantScope — Indian Equity Analytics and Virtual Strategy Research
 
-**Technology:** Python, Pandas, NumPy, scikit-learn, Streamlit, Plotly, SQLite, yfinance, SciPy, Pytest
+**Technology:** Python, Pandas, NumPy, scikit-learn, Streamlit, Plotly, SQLite, SciPy, Pytest
 
-## Concise ATS-friendly bullets
+## Resume bullets
 
-- Built a modular Python financial analytics platform and measured a six-stock experiment across 10,392 daily observations, 19 technical features, and 10,080 usable feature rows; the final holdout showed no selected model beating the majority baseline on F1.
-- Developed a leakage-aware next-session direction modeling pipeline comparing Logistic Regression, Random Forest, Gradient Boosting, and a majority baseline with purged chronological splits, walk-forward validation, and a separate holdout test; selected-model accuracy was 42.3%–53.0% in the measured run.
+- Built a modular Indian equity research platform and event-driven historical replay with next-open fills, costs, dated splits and dividends, point-in-time strategy signals, six competitor portfolios, deterministic SQLite resume, and tests for accounting and future-data leakage.
+- Developed a chronological direction-model pipeline with 19 technical features, purged train/validation/test splits, walk-forward checks, and Logistic Regression, Random Forest, Gradient Boosting, and majority baselines; across six stocks and 10,392 price rows, selected accuracy was 42.3%–53.0%, but no selected model beat the majority baseline on holdout F1.
+- Added model reliability diagnostics (PSI, KS, calibration, matured outcomes, and validation-derived abstention), explainability with additive waterfalls where supported, seeded VaR/CVaR stress simulations, provenance-aware timestamped news experiments, and fact-only PDF/CSV reports; the local suite passes 65 tests.
 
-## Detailed technical bullets
-
-- Implemented a data pipeline for seven common Indian symbols and custom tickers using yfinance auto-adjusted OHLCV bars, validation, missing and duplicate handling, six-hour SQLite caching, freshness labels, CSV import, and explicit provider failure states.
-- Engineered trailing moving-average, RSI, MACD, Bollinger, volatility, momentum, lagged-return, and volume features; evaluated four model baselines with training-only preprocessing, split-boundary purges, validation-based selection, and final holdout metrics.
-- Built a virtual next-open backtesting engine with moving-average, RSI mean-reversion, momentum, expanding-window ML, and buy-and-hold signals; measured transaction cost and slippage effects, equity, P&L, trade outcomes, drawdown, and risk-adjusted results.
-
-  In the 2020–2026 local experiment, the 20/50 moving-average strategy lagged gross buy-and-hold on five of six stocks after configured costs; it did not establish a reliable trading edge.
-
-## Measured project results
-
-Project-specific experiment measurements are recorded in [`reports/experiment_summary.json`](reports/experiment_summary.json). The SQLite timing comparison was one local run and should not be treated as a general performance guarantee.
+The 10,392-row experiment is the retained 2020–2026 baseline, not a fresh untouched holdout. The moving-average strategy lagged gross buy-and-hold on five of six stocks in that measured run. See [`BENCHMARKS.md`](BENCHMARKS.md) and [`TEST_REPORT.md`](TEST_REPORT.md) for methodology and verification scope.

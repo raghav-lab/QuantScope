@@ -6,8 +6,8 @@ import pandas as pd
 import pytest
 
 from quantscope.data.database import MarketCache
-from quantscope.data.market_data import get_market_data, import_csv_data
-from quantscope.data.preprocessing import clean_ohlcv, validate_ticker
+from quantscope.data.market_data import get_market_data, get_replay_market_data, import_csv_data
+from quantscope.data.preprocessing import clean_ohlcv, csv_to_ohlcv, validate_ticker
 
 
 def test_ticker_validation():
@@ -42,6 +42,13 @@ def test_csv_adjusted_close_and_validation():
         import_csv_data(b"date,close\n2024-01-02,2\n")
 
 
+def test_csv_market_upload_rejects_bad_dates_and_oversized_inputs():
+    with pytest.raises(ValueError, match="invalid dates"):
+        csv_to_ohlcv(b"Date,Open,High,Low,Close,Volume\nnot-a-date,1,1,1,1,1\n")
+    with pytest.raises(ValueError, match="10 MiB"):
+        csv_to_ohlcv(b"x" * (10 * 1024 * 1024 + 1))
+
+
 def test_sqlite_roundtrip_and_provider_cache(tmp_path, monkeypatch):
     index = pd.bdate_range("2024-01-02", periods=4)
     sample = pd.DataFrame({"Open": [10, 11, 12, 13], "High": [11, 12, 13, 14],
@@ -67,3 +74,25 @@ def test_empty_provider_and_stale_cache_fallback(tmp_path, monkeypatch):
     end = pd.Timestamp("2024-01-03")
     with pytest.raises(ValueError, match="No market data"):
         get_market_data("UNKNOWN.NS", start, end, cache=cache)
+
+
+def test_replay_provider_uses_raw_prices_actions_and_sqlite_cache(tmp_path, monkeypatch):
+    dates = pd.bdate_range("2024-01-02", periods=3)
+    columns = pd.MultiIndex.from_product([["Open", "High", "Low", "Close", "Adj Close", "Volume",
+                                           "Dividends", "Stock Splits"], ["TCS.NS"]])
+    values = np.array([[100, 102, 99, 101, 50, 1000, 0, 0],
+                       [101, 103, 100, 102, 51, 1100, 0, 0],
+                       [51, 52, 50, 51, 51, 2200, 0, 2]], dtype=float)
+    source = pd.DataFrame(values, index=dates, columns=columns)
+    calls = []
+    fake = types.SimpleNamespace(download=lambda *args, **kwargs: (calls.append(kwargs) or source))
+    monkeypatch.setitem(sys.modules, "yfinance", fake)
+    cache = MarketCache(tmp_path / "replay.sqlite3")
+    first = get_replay_market_data("TCS.NS", dates[0], dates[-1], cache=cache)
+    second = get_replay_market_data("TCS.NS", dates[0], dates[-1], cache=cache)
+    assert first.frame.Close.tolist() == [101, 102, 51]
+    assert first.frame["Stock Splits"].iloc[-1] == 2
+    assert first.frame["Dividends"].sum() == 0
+    assert calls[0]["auto_adjust"] is False and calls[0]["actions"] is True
+    assert second.source == "SQLite raw replay cache"
+    assert len(calls) == 1

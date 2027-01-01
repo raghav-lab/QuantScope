@@ -28,7 +28,8 @@ def make_dataset(bars: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     features = technical_features(bars)
     next_close = bars["Close"].shift(-1)
     target = (next_close > bars["Close"]).where(next_close.notna()).rename("up_next_session")
-    joined = features.join(target).replace([np.inf, -np.inf], np.nan).dropna()
+    features = features.replace([np.inf, -np.inf], np.nan)
+    joined = features.join(target).dropna()
     # dropna also removes the final row whose next-session target is unknown.
     return joined.drop(columns="up_next_session"), joined["up_next_session"].astype("int8")
 
@@ -107,11 +108,16 @@ def evaluate_models(
     models = _models(seed)
     validation: dict[str, dict[str, object]] = {}
     test: dict[str, dict[str, object]] = {}
+    validation_predictions: dict[str, dict[str, list[object]]] = {}
+    test_predictions: dict[str, dict[str, list[object]]] = {}
     fitted: dict[str, object] = {}
     for name, model in models.items():
         model.fit(x_train, y_train)
         fitted[name] = model
-        validation[name] = _evaluate(y_val, _positive_probability(model, x_val))
+        probability = _positive_probability(model, x_val)
+        validation[name] = _evaluate(y_val, probability)
+        validation_predictions[name] = {"dates": [str(value) for value in x_val.index],
+                                        "probability": probability.tolist(), "actual": y_val.tolist()}
     majority = int(y_train.mean() >= .5)
     baseline_val_prob = np.full(len(y_val), float(majority))
     validation["Majority baseline"] = _evaluate(y_val, baseline_val_prob)
@@ -126,7 +132,10 @@ def evaluate_models(
     for name in models:
         final_candidate = _models(seed)[name]
         final_candidate.fit(development_x, development_y)
-        test[name] = _evaluate(y_test, _positive_probability(final_candidate, x_test))
+        probability = _positive_probability(final_candidate, x_test)
+        test[name] = _evaluate(y_test, probability)
+        test_predictions[name] = {"dates": [str(value) for value in x_test.index],
+                                  "probability": probability.tolist(), "actual": y_test.tolist()}
         fitted[name] = final_candidate
     final_model = fitted[chosen]
     test_majority = int(development_y.mean() >= .5)
@@ -137,7 +146,9 @@ def evaluate_models(
                      **{f"test_{k}": v for k, v in test[name].items() if k != "confusion_matrix"}})
     table = pd.DataFrame(rows).sort_values("validation_f1", ascending=False).reset_index(drop=True)
     report = {"selected_model_by_validation_f1": chosen, "validation": validation,
-              "test": test, "split_sizes": {"train": len(y_train), "validation": len(y_val), "test": len(y_test)}}
+              "test": test, "validation_predictions": validation_predictions,
+              "test_predictions": test_predictions,
+              "split_sizes": {"train": len(y_train), "validation": len(y_val), "test": len(y_test)}}
     return table, report, {"selected_model": final_model, "models": fitted, "split": split}
 
 

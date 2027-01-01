@@ -1,0 +1,17 @@
+# Limitations
+
+- **Market data rights and quality:** yfinance is unofficial, may revise or omit bars, and is intended by its project documentation for personal use. Do not publicly serve downloaded data without rights. No authorized redistributable feed is included.
+- **No fresh upgraded holdout:** the original 2020–2026 evaluation influenced development. Existing results are preserved as baseline context and are not repackaged as a new independent test. Reliability-aware and sentiment-enhanced strategy performance claims are not available.
+- **Daily execution approximation:** replay and backtesting use daily bars and next-open fills. They do not model intraday path, partial fills, order-book spread, market impact, exchange charges, taxes, borrow, settlement, or liquidity constraints. Slippage is a configured simplified basis-point cost.
+- **Corporate actions:** replay uses provider-supplied dated dividends and splits. Other events, symbol changes, delistings, rights, mergers, and data corrections may be missing. The point-in-time adjustment is a simplified signal normalization.
+- **Strategies:** independent competitors are long-only and do not rebalance to fixed weights. Automated whole-share sizing uses initial-capital budgets. The NIFTY benchmark stays in cash if matching bars are unavailable. Comparison depends on replay universe and dates.
+- **Model reliability:** PSI and KS detect input-distribution change, not concept drift. Thresholds selected on validation can be unstable, especially with few errors. Current model probabilities are not guaranteed calibrated. Regime labels use transparent trailing rules and are descriptive.
+- **ML:** a majority-class baseline outperformed selected models on F1 for all six stocks in the retained experiment. This is not evidence of a profitable strategy. Results may change with provider revisions, features, dates, or instruments.
+- **Explainability:** SHAP is an optional dependency. When absent/unsupported, the page uses explicitly labeled logistic decomposition or nonadditive one-feature perturbations. Attributions are model behavior, not causal effects.
+- **Stress testing:** bootstrap and correlated-normal paths depend on historical samples, stationarity approximations, and chosen weights. Historical crises appear only when data covers them. Rate sensitivity and sector shocks are user assumptions. Simulated tails do not predict future events.
+- **News:** no provider, source license, or historical news archive is configured. The default lexicon is a small baseline, alias linking is not general NER, and FinBERT may require a model download and additional RAM. News sentiment is available only for user-supplied permitted timestamped CSV.
+- **Storage and scale:** SQLite is a simple single-user local store. A replay stores its market snapshot in JSON and is intended for research-scale daily histories, not high-volume multi-user service.
+- **Security:** CSV limits and formula-safe exports are applied. Pillow remains installed because current Streamlit/ReportLab dependencies require it; the known moderate ImageMath advisory has no patched release listed as of 1 January 2027. The vulnerable ImageMath code path and TIFF inputs are not used in this app.
+- **Deployment:** the repository has zero-cost local and Docker instructions. No live service is deployed. Public hosting requires market/news data rights and a provider configuration suitable for public display.
+
+QuantScope is an educational research project, not investment advice, a brokerage, or an offer to trade.

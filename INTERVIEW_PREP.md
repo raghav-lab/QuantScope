@@ -10,7 +10,23 @@ QuantScope is a Python research dashboard for Indian equities. The ingestion lay
 
 For the ML lab, each row uses information known at that close: moving-average gaps, RSI, MACD, Bollinger position, volatility, return lags, momentum, and volume changes. The target is whether the next adjusted close is higher. I split by time, leave a one-session purge at boundaries, fit the logistic scaler only on training observations, select a model from validation F1, and report the final test period separately. Logistic Regression, Random Forest, Gradient Boosting, and a majority baseline are compared, with expanding-window walk-forward checks. The latest probability is a separate model refit on all labels known through the latest close; it is not treated as an evaluated outcome.
 
-For strategies, a signal formed at close executes at the next open, then earns open-to-open returns. The simulator applies transaction costs and slippage to exposure changes, reports gross and net performance, trade history, drawdown, and buy-and-hold comparison. The portfolio page provides long-only weights, two optimizers, correlations, and Monte Carlo allocations. Everything is virtual and historical. A key limitation is that Yahoo Finance is unofficial and the backtester does not model taxes, order-book liquidity, or market impact. The project is designed to show sound engineering and evaluation discipline, including underperformance when that is what the data says.
+The app also has an event-driven replay engine with a historical clock, raw prices, dated corporate actions, persisted event journals, and repeatable sessions. Model reliability uses PSI/KS, calibration, matured outcomes, regimes, and validation-selected abstention; it does not label feature drift as concept drift. Other modules explain model scores with optional SHAP, stress portfolios with seeded paths, and align user-supplied news CSVs to India-market closes. The original six-stock experiment found that the selected models failed to beat the majority baseline on F1. That result motivated reliability work, but it cannot serve as a fresh untouched estimate after development.
+
+## Five-minute technical walkthrough
+
+**0:00–0:40 — Problem and result.** QuantScope is an end-to-end local research platform for Indian equities. It makes data and timing assumptions visible and compares financial models with simple baselines. The existing 2020–2026 experiment found that none of six selected models beat the majority baseline on holdout F1.
+
+**0:40–1:30 — Data path.** Adjusted bars feed indicators, portfolio and risk analysis. Replay uses a separate unadjusted path with dividends and split dates, since retrospective adjusted history can embed actions that were not yet known. SQLite caches normalized prices locally and stores replay snapshots and event/trade rows.
+
+**1:30–2:20 — Model evaluation.** Features are trailing and use data through close `t`; labels ask whether the next close is higher. Splits are chronological with a one-row purge. The scaler is inside the Logistic Regression training pipeline. Validation selects a model and reliability thresholds; final test metrics are not used to tune them. The latest probability is separate from matured test outcomes.
+
+**2:20–3:10 — Reliability and explainability.** PSI and KS compare current input distributions to a training reference. PSI movement is a warning about feature distributions, not proof of concept drift. Calibration, Brier score, disagreement, regime summaries, and matured rolling performance add evidence. Abstention is fit on validation confidence margins. SHAP is optional; if unavailable, the UI labels an exact logistic decomposition or a nonadditive tree perturbation fallback.
+
+**3:10–4:00 — Replay and stress.** Replay advances by market sessions, queues human and strategy orders after the close, and fills at the next available open. Fees and slippage are explicit; cash cannot go negative and shares cannot be oversold. Stress testing separates observed crisis windows from hypothetical shocks and uses seeded bootstrap or correlated-normal paths. Rate sensitivity is a user assumption, not an estimated causal effect.
+
+**4:00–4:40 — News and reports.** There is no configured news provider or licensed archive. A user can import timestamped CSV, align it to the first eligible 15:30 Asia/Kolkata close, run the lexicon or opt-in CPU FinBERT, and compare technical-only, sentiment-only, and combined models. Reports are deterministic and only include supplied facts.
+
+**4:40–5:00 — Limits.** Daily bars cannot model order-book fills, source licensing limits public market-data display, optional NLP/explainability models need extra resources, and no new independent market holdout or real historical news is available. The project is a research and engineering artifact, not an investment product.
 
 ## Architecture in plain language
 
@@ -21,6 +37,15 @@ For strategies, a signal formed at close executes at the next open, then earns o
 5. **The backtest engine** converts close-time signals into next-open virtual executions and applies costs.
 6. **SciPy** solves long-only portfolio optimization constraints; Monte Carlo allocations are generated with NumPy.
 7. **Plotly** renders charts and the dashboard exports results as CSV.
+
+## Important complexity estimates
+
+- **Trailing features:** with `n` daily rows and a fixed set of `f` features, vectorized rolling calculations are approximately `O(n × f)` time and `O(n × f)` output memory.
+- **A replay step:** order processing is `O(A + P)` for `A` instruments and `P` pending orders, plus indicator/model work. The ML competitor refits on up to `n` past labeled rows and `f` features; exact fitting cost depends on estimator convergence and class balance.
+- **Replay journal:** new events and trades append by sequence, while each current snapshot still carries the portfolio state and equity history. Storage grows with sessions, orders, events, and trades.
+- **Feature drift:** PSI is `O(n)` per feature for a fixed bin count. The KS statistic sorts its input samples, approximately `O(n log n)` per feature.
+- **Stress simulation:** generating paths is `O(S × H × A)` time and memory for `S` simulations, horizon `H`, and `A` assets. Correlated covariance factorization is `O(A³)`.
+- **News matching:** exact duplicate keys and explicit alias checks are linear in headline count for a fixed alias list; optional FinBERT inference cost depends on headline length and the downloaded model.
 
 ## Technology choices
 
@@ -104,6 +129,27 @@ The minimum-volatility allocation minimizes `sqrt(wᵀΣw)` subject to weights s
 29. **What does the drawdown stop do?** Once realized equity drops beyond the configured peak-to-trough limit, subsequent exposure is set to zero.
 30. **What would you improve next?** Use licensed point-in-time data, calibrate probabilities using development-only folds, add stronger execution and liquidity assumptions, and validate across more regimes and assets. The current probability is a separate refit on labels known through the latest close; its future outcome is not yet measured.
 
+31. **Why does replay request raw OHLC rather than adjusted closes?** Retrospective adjustments can alter prices before a future split or dividend. Raw bars plus dated actions let the ledger apply each action only when its effective date arrives.
+32. **How does replay avoid future leakage?** The clock bounds bars returned to signals. Every close signal uses the bounded slice, labels whose next close is not known are excluded, and orders fill at the next available ticker open.
+33. **What happens on a holiday or missing symbol session?** The simulation advances over the union of available market sessions. An order stays pending until its symbol has the next available open.
+34. **How do split and dividend events affect an open position?** A split changes share count and average basis; a dividend credits cash for shares held before the ex-date open. A pending order's share count is split-adjusted as well.
+35. **How is deterministic replay checked?** SQLite stores the immutable session configuration, raw market snapshot, command journal, events, and trades. The engine reruns the commands and compares a stable state hash.
+36. **What is PSI good for?** It summarizes how category shares in a current feature distribution differ from reference shares using reference-fitted bins. It is a shift signal and does not say the model's predictive relationship changed.
+37. **What does a KS p-value tell you?** Under the two-sample test assumptions, it measures how surprising the observed maximum CDF gap is if samples share a distribution. It does not measure practical impact and repeated tests need care.
+38. **How is the abstention threshold selected?** The system evaluates confidence margins from validation predictions and chooses the threshold with the best validation F1, with coverage as a tie-breaker. The holdout is not used to choose it.
+39. **How do you avoid scoring an unknown future outcome?** Prediction rows include prediction and outcome dates. Rolling metrics exclude any row whose outcome date is later than the current as-of date.
+40. **What is the regime classifier?** It uses trailing 20-session volatility and return, price versus a 50-session average, and volatility cutoffs fitted on training data. The rules are descriptive and use no future sessions.
+41. **Why use entropy as uncertainty?** A binary probability near 0.5 has higher Bernoulli entropy than a probability near 0 or 1. It measures probability ambiguity, not whether the model is correct.
+42. **How do SHAP values differ from feature importance?** SHAP gives per-row attribution relative to a background value under an attribution method; many built-in importances are global summaries. Neither establishes that a feature caused the outcome.
+43. **What is the logistic fallback explanation?** For a standardized linear model, each scaled feature times its coefficient is an additive log-odds term. Intercept plus those terms equals the model decision score, which the code checks.
+44. **Why is the tree fallback called nonadditive?** It changes one feature at a time around a median baseline. Interactions and feature order mean the deltas need not sum to the prediction difference.
+45. **Why bootstrap return rows?** Historical bootstrap resamples observed cross-asset return rows, preserving same-day co-movement. Block bootstrap also keeps short contiguous sequences to preserve short-run dependence.
+46. **What does correlation stress do?** In the correlated-normal method it blends estimated correlations toward +1 while keeping estimated marginal volatility. It is a hypothetical dependence assumption, not a forecast.
+47. **How do you calculate recovery time?** For each simulated equity path that falls below its starting value, count sessions from its first below-start observation to the first later return to or above one. Paths without recovery remain missing.
+48. **How do you align news around the close?** A headline published by 15:30 Asia/Kolkata can be assigned to that session. Later headlines and non-session days move to the next supplied price session.
+49. **Why is the sentiment experiment unavailable in the public project?** There is no source with verified historical coverage and redistribution rights. Users can provide a timestamped CSV; the project will not fabricate headlines or imply unsupported results.
+50. **How do reports avoid an LLM making up facts?** PDF and CSV reports use deterministic templates and caller-supplied calculations. Missing metrics are marked unavailable; there is no generated investment recommendation or LLM dependency.
+
 ## Challenges and solutions
 
 - **Unreliable or missing network data:** explicit errors, SQLite fallback, CSV import, and mock-provider unit tests.
@@ -115,4 +161,4 @@ The minimum-volatility allocation minimizes `sqrt(wᵀΣw)` subject to weights s
 
 ## Limitations and next improvements
 
-Daily bars do not represent intraday execution. yfinance is unofficial. The ML probabilities are not calibrated. The backtester omits taxes, market impact, order-book liquidity, and borrow constraints. More robust work would need point-in-time licensed data, walk-forward calibration, regime-aware monitoring, and an execution model validated against actual market microstructure.
+Daily bars do not represent intraday execution. yfinance is unofficial. The ML probabilities are not calibrated. No current independent holdout or licensed historical news data is available. More robust work would need point-in-time licensed data, a new held-aside evaluation period, regime-aware monitoring, and an execution model validated against actual market microstructure.

@@ -46,6 +46,9 @@ def test_model_evaluation_and_walk_forward(bars):
     assert set(table.model) == {"Logistic Regression", "Random Forest", "Gradient Boosting", "Majority baseline"}
     assert report["selected_model_by_validation_f1"] in set(table.model)
     assert report["split_sizes"]["test"] > 0
+    chosen_predictions = report["validation_predictions"][report["selected_model_by_validation_f1"]]
+    assert len(chosen_predictions["dates"]) == report["split_sizes"]["validation"]
+    assert len(report["test_predictions"][report["selected_model_by_validation_f1"]]["actual"]) == report["split_sizes"]["test"]
     wf = walk_forward_validation(x, y, folds=3)
     assert len(wf) == 3
     assert (wf.train_rows.diff().dropna() > 0).all()

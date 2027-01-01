@@ -1,5 +1,6 @@
 .venv/
 venv/
+*.egg-info/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -17,3 +18,4 @@ playwright-report/
 test-results/
 docs/screenshots/*.png
 !docs/screenshots/methodology.png
+!docs/screenshots/market-time-machine-*.png

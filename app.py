@@ -25,12 +25,14 @@ from quantscope.config import DEFAULT_TICKERS
 from quantscope.data.market_data import MarketData, get_market_data, import_csv_data
 from quantscope.dashboard.components import (COLORS, PLOT_LAYOUT, money, number, percent,
                                             style_plot, title)
+from quantscope.dashboard.research_pages import (render_explainability, render_human_vs_ai,
+    render_news, render_reliability, render_research_reports, render_stress, render_time_machine)
 from quantscope.ml.pipeline import (evaluate_models, feature_importance, make_dataset,
                                     latest_direction_probability, walk_forward_validation)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 st.set_page_config(page_title="QuantScope | Market Intelligence", page_icon=None,
-                   layout="wide", initial_sidebar_state="expanded")
+                   layout="wide", initial_sidebar_state="auto")
 
 st.markdown("""
 <style>
@@ -63,15 +65,16 @@ def sidebar() -> tuple[str, date, date, MarketData | None]:
         st.markdown("## Quant<span style='color:#48d7c1'>Scope</span>", unsafe_allow_html=True)
         st.caption("MARKET INTELLIGENCE · INDIA")
         st.divider()
-        page = st.radio("Workspace", ["Market Overview", "Stock Analysis", "Machine Learning Lab",
-            "Strategy Backtesting", "Portfolio Optimizer", "Risk Analytics", "Reports & Methodology"],
-            label_visibility="collapsed", key="navigation")
+        pages = ["OVERVIEW · Market Overview", "OVERVIEW · Stock Analysis",
+            "RESEARCH · Machine Learning Lab", "RESEARCH · Financial News Intelligence",
+            "RESEARCH · Explainable AI", "RESEARCH · Model Reliability",
+            "SIMULATION · Market Time Machine", "SIMULATION · Strategy Backtesting",
+            "SIMULATION · Human vs AI", "SIMULATION · Black Swan Simulator",
+            "PORTFOLIO · Portfolio Optimizer", "PORTFOLIO · Risk Analytics",
+            "REPORTS · Research Reports", "REPORTS · Reports & Methodology"]
+        selected_page = st.selectbox("Workspace", pages, index=6, label_visibility="collapsed", key="navigation")
+        page = selected_page.split(" · ", maxsplit=1)[1]
         st.divider()
-        st.markdown("**Market data**")
-        labels = list(DEFAULT_TICKERS)
-        label = st.selectbox("Instrument", labels, index=0)
-        custom = st.text_input("Or enter Yahoo Finance ticker", placeholder="e.g. LT.NS")
-        ticker = custom.strip().upper() or DEFAULT_TICKERS[label]
         today = date.today()
         start_default = today - timedelta(days=365 * 3)
         date_range = st.date_input("History window", (start_default, today - timedelta(days=1)),
@@ -81,22 +84,34 @@ def sidebar() -> tuple[str, date, date, MarketData | None]:
             start, end = date_range
         else:
             start, end = start_default, today - timedelta(days=1)
-        refresh = st.button("Refresh provider data", width="stretch")
-        uploaded = st.file_uploader("Import OHLCV CSV", type=["csv"], help="Expected Date, Open, High, Low, Close, Volume. Include Adj Close to adjust OHLC; without it, prices are assumed already adjusted.")
-        if uploaded is not None:
-            try:
-                market = import_csv_data(uploaded.getvalue(), custom.strip().upper() or None)
-                market = MarketData(market.ticker, market.frame.loc[(market.frame.index.date >= start) &
-                                   (market.frame.index.date <= end)], market.source, None, False)
-                st.success(f"Loaded {len(market.frame):,} CSV rows")
-                return page, start, end, market
-            except Exception as exc:
-                st.error(str(exc))
-        st.caption("Free public data source · adjusted daily bars")
+        no_sidebar_market = {"Market Time Machine", "Human vs AI", "Financial News Intelligence",
+                             "Black Swan Simulator", "Portfolio Optimizer", "Reports & Methodology"}
+        if page in no_sidebar_market:
+            st.caption("Use the page controls to select instruments and assumptions.")
+        else:
+            st.markdown("**Market data**")
+            labels = list(DEFAULT_TICKERS)
+            label = st.selectbox("Instrument", labels, index=0)
+            custom = st.text_input("Or enter Yahoo Finance ticker", placeholder="e.g. LT.NS")
+            ticker = custom.strip().upper() or DEFAULT_TICKERS[label]
+            refresh = st.button("Refresh provider data", width="stretch")
+            uploaded = st.file_uploader("Import OHLCV CSV", type=["csv"], help="Expected Date, Open, High, Low, Close, Volume. Include Adj Close to adjust OHLC; without it, prices are assumed already adjusted.")
+            if uploaded is not None:
+                try:
+                    market = import_csv_data(uploaded.getvalue(), custom.strip().upper() or None)
+                    market = MarketData(market.ticker, market.frame.loc[(market.frame.index.date >= start) &
+                                       (market.frame.index.date <= end)], market.source, None, False)
+                    st.success(f"Loaded {len(market.frame):,} CSV rows")
+                    return page, start, end, market
+                except Exception as exc:
+                    st.error(str(exc))
+            st.caption("Free public data source · adjusted daily bars")
     if end <= start:
         st.error("Choose a start date before the end date.")
         return page, start, end, None
-    if page in {"Portfolio Optimizer", "Reports & Methodology"}:
+    if page in {"Portfolio Optimizer", "Reports & Methodology",
+                "Financial News Intelligence", "Market Time Machine", "Human vs AI",
+                "Black Swan Simulator"}:
         return page, start, end, None
     try:
         market = cached_market_data(ticker, start, end, int(refresh))
@@ -522,8 +537,22 @@ def main() -> None:
         render_portfolio(start, end)
     elif page == "Risk Analytics":
         render_risk(market, start, end)
-    else:
+    elif page == "Reports & Methodology":
         render_reports()
+    elif page == "Market Time Machine":
+        render_time_machine(start, end)
+    elif page == "Human vs AI":
+        render_human_vs_ai()
+    elif page == "Model Reliability":
+        render_reliability(market)
+    elif page == "Explainable AI":
+        render_explainability(market)
+    elif page == "Black Swan Simulator":
+        render_stress(start, end)
+    elif page == "Financial News Intelligence":
+        render_news(start, end)
+    elif page == "Research Reports":
+        render_research_reports(market, start, end)
     st.divider()
     st.caption("QuantScope · Educational analytics · Market data is delayed or historical and subject to provider availability.")
 

@@ -9,11 +9,15 @@ description = "Indian market analytics, transparent ML experiments, and virtual 
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
 
-[tool.setuptools]
-packages = ["quantscope", "quantscope.data", "quantscope.analytics", "quantscope.ml", "quantscope.backtesting", "quantscope.dashboard"]
+[tool.setuptools.packages.find]
+include = ["quantscope*"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
+
+[project.optional-dependencies]
+explainability = ["shap>=0.47,<1"]
+nlp = ["transformers>=4.45,<5", "torch>=2.4,<3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
