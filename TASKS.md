@@ -35,6 +35,36 @@ Research-platform baseline: merged as `2ceea4d` on `main`.
 - [x] Run final local and GitHub Actions checks, publish the authorized PR, and merge after checks pass.
 - [ ] Complete Streamlit sign-in and GitHub repository authorization, then deploy and record the verified URL.
 
+## Comprehensive UI/UX redesign
+
+### Baseline and audit
+
+- [x] Read the product, data, methodology, validation, limitations, deployment, and interview documentation.
+- [x] Run the baseline standard suite: 70 passed, 2 optional model tests skipped.
+- [x] Capture four baseline pages at 1440×900 and 390×844 in `docs/screenshots/ui-redesign-before/`.
+- [x] Review the existing 14 destination structure from beginner, recruiter, and researcher perspectives; record findings in `UI_UX_AUDIT.md`.
+- [ ] Open and verify the provided live URL anonymously; its browser currently remains on a Streamlit loading spinner without rendering a page heading.
+
+### Implementation
+
+- [x] Add a useful Dashboard as the default route, with truthful empty states and working feature links.
+- [x] Replace the destination dropdown with compact grouped page links, icons, active state, and stable direct URLs.
+- [x] Add persistent Beginner and Advanced modes; keep all underlying calculations identical.
+- [x] Move market/date/import controls to the pages that use them.
+- [x] Make Market Time Machine quick start, order estimates, pending execution, playback, holdings, and history easy to follow.
+- [x] Add a resumable 60-second guided tour and searchable glossary.
+- [x] Add concise metric help, Indian currency formatting, clearer dates/units, chart labels, and responsive reusable components.
+- [x] Keep public mode synthetic-only and disclose generated prices, session privacy, local research support, and investment limitations compactly.
+
+### Verification and delivery
+
+- [x] Test all routes and core workflows across the eight requested viewports, including refresh/deep links and session isolation.
+- [x] Capture matching after screenshots for major pages; inspect them visually.
+- [x] Run existing and new tests, Docker build/health, and the public-demo browser smoke check.
+- [ ] Push the branch, complete GitHub Actions, and merge after checks pass.
+- [x] Update README, screenshots, audit, and final test report.
+- [ ] Verify the merged live URL anonymously.
+
 ## Research integrity gates
 
 - Historical market bars and news must be bounded by the simulation clock.

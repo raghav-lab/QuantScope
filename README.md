@@ -6,15 +6,27 @@ The flagship **Market Time Machine** replays raw daily bars with a historical cl
 
 ## Dashboard
 
-![Market Time Machine desktop](docs/screenshots/market-time-machine-desktop.png)
+The redesign opens on a dashboard with a short product explanation, truthful empty portfolio metrics, a guided tour, and direct links to the flagship tools. A Beginner / Advanced switch changes the amount of terminology and configuration shown while keeping the same calculations and session state.
 
-![Market Time Machine mobile](docs/screenshots/market-time-machine-mobile.png)
+![QuantScope redesigned dashboard](docs/screenshots/ui-redesign-after/dashboard-1440.png)
 
-The app has grouped Overview, Research, Simulation, Portfolio, and Reports navigation. Data-dependent pages show an unavailable state when a provider or licensed input is missing. The screenshots show the replay setup with no provider market history bundled.
+The persistent sidebar groups all 16 destinations under Overview, AI Research, Simulations, Portfolio & Risk, and Resources. The first visit to Market Time Machine offers a one-click Quick Start using ₹5,00,000, three practice stocks, a generated benchmark, and two years of sessions. Custom settings remain available in an expander.
+
+![Market Time Machine Quick Start](docs/screenshots/ui-redesign-after/time-machine-1440.png)
+
+After starting, the simulator shows cash, portfolio value, P&L, return, price and performance charts, next-session order estimates, pending-order status, holdings, and a strategy leaderboard. No orders are sent to a broker.
+
+![Human versus AI session comparison](docs/screenshots/ui-redesign-after/human-vs-ai-active-1440.png)
+
+The glossary links terms to the corresponding working page. Data-dependent local pages keep controls beside the analysis that uses them; missing permitted inputs remain unavailable instead of being filled with sample results.
+
+### Existing hosted demo
+
+[Open the existing public demo](https://quantscope-zd3eahndvrghdamlyevuzm.streamlit.app/) · **Current redesign not yet verified anonymously**. The public entrypoint remains `public_demo.py`; it uses seeded generated prices, does not request provider data, and does not include headlines. Replay state and uploaded CSV content stay in temporary app memory under a random session URL and survive refresh while that worker runs. Sessions expire after six inactive hours or a worker restart. Sharing that URL shares the replay; do not upload sensitive files. This verification label will change only after the hosted app visibly renders the redesigned interface in an anonymous browser.
 
 ## Public demo
 
-The public entrypoint is `public_demo.py`. It runs all 14 dashboard pages against clearly labeled synthetic instruments, disables replay persistence, and keeps uploads in each browser session. It makes no external market-data requests and includes no headlines. This path is ready for Streamlit Community Cloud, but it has not been deployed yet; account and GitHub authorization are still required. See [DEPLOYMENT.md](DEPLOYMENT.md) for the exact setup. A hosted app is public and may be indexed by search engines.
+The public entrypoint is `public_demo.py`. It runs all 16 dashboard pages against clearly labeled synthetic instruments, disables database replay persistence, and keeps replay state and uploads in temporary process memory under a random session URL. The state survives refresh while that worker runs; sessions expire after six inactive hours or a worker restart. Sharing the URL shares the replay. Do not upload sensitive files. It makes no market-data provider requests and includes no headlines. Local mode supports permitted historical provider data and user-supplied files. See [DEPLOYMENT.md](DEPLOYMENT.md) for deployment details. A hosted app is public and may be indexed by search engines.
 
 Run the same mode locally:
 
@@ -66,6 +78,19 @@ docker run --rm -p 8501:8501 -v quantscope-data:/root/.quantscope quantscope
 To run the synthetic demo in Docker, use `docker run --rm -p 8501:8501 -e QUANTSCOPE_ENTRYPOINT=public_demo.py quantscope`.
 
 The container exposes Streamlit on port 8501 and has an HTTP health check at `/_stcore/health`.
+
+## Browser verification
+
+Install Playwright in the local virtual environment, start the public demo, and run the optional browser sweep:
+
+```bash
+python -m pip install playwright
+playwright install chromium
+streamlit run public_demo.py
+python scripts/ui_smoke.py --base-url http://127.0.0.1:8501
+```
+
+The sweep checks all 16 direct routes at the eight requested desktop, tablet, and mobile sizes, then exercises onboarding, mode switching, session refresh and isolation, a pending virtual order and fill, backtesting, stress simulation, downloads, and mobile navigation. Updated screenshots are in `docs/screenshots/ui-redesign-after/`.
 
 ## Project guide
 

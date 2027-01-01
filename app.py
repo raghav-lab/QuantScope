@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, timedelta
 
 import numpy as np
@@ -21,13 +22,16 @@ from quantscope.backtesting.strategies import (buy_and_hold, momentum_strategy,
                                                 moving_average_crossover,
                                                 rsi_mean_reversion,
                                                 walk_forward_ml_signal)
-from quantscope.config import (BENCHMARK_TICKER, DEFAULT_TICKERS, EQUITY_TICKERS,
-                               MIN_DATA_DATE, PUBLIC_DEMO)
-from quantscope.data.market_data import MarketData, get_active_market_data, import_csv_data
-from quantscope.dashboard.components import (COLORS, PLOT_LAYOUT, money, number, percent,
-                                            style_plot, title)
+from quantscope.config import BENCHMARK_TICKER, DEFAULT_TICKERS, EQUITY_TICKERS, PUBLIC_DEMO
+from quantscope.data.market_data import MarketData
+from quantscope.dashboard.components import (COLORS, PLOT_LAYOUT, adaptive_date_axis, format_inr, metric_grid,
+                                             money, number, percent, style_plot, title)
+from quantscope.dashboard.onboarding import render_glossary, render_guided_tour
+from quantscope.dashboard.sessions import ensure_public_session_token, load_public_replay
 from quantscope.dashboard.research_pages import (render_explainability, render_human_vs_ai,
     render_news, render_reliability, render_research_reports, render_stress, render_time_machine)
+from quantscope.dashboard.ui import (beginner_mode, cached_market_data, default_history,
+    instrument_name, render_market_context, render_period_context)
 from quantscope.ml.pipeline import (evaluate_models, feature_importance, make_dataset,
                                     latest_direction_probability, walk_forward_validation)
 
@@ -35,120 +39,69 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 st.set_page_config(page_title="QuantScope | Market Intelligence", page_icon=None,
                    layout="wide", initial_sidebar_state="auto")
 
-st.markdown("""
+APP_CSS = """
 <style>
-.stApp { background: radial-gradient(ellipse at 78% -16%, #182c3e 0, #0a111d 45%); }
-html, body, [class*="css"] { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-h1,h2,h3 { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.035em; }
-.block-container { padding-top: 3rem; padding-bottom: 3rem; max-width: 1480px; }
-[data-testid="stSidebar"] { background: #0c1522; border-right: 1px solid rgba(145,160,180,.12); }
-[data-testid="stMetric"] { background: linear-gradient(145deg, rgba(21,36,53,.9), rgba(14,25,39,.75)); padding: 15px 18px; border: 1px solid rgba(145,160,180,.14); border-radius: 13px; }
-[data-testid="stMetricLabel"] { color: #91a0b4; }
-[data-testid="stMetricValue"] { color: #e9f2fb; }
-.qs-kicker { text-transform: uppercase; color: #48d7c1; font-size: .73rem; font-weight: 700; letter-spacing: .14em; }
-.qs-subtitle { color: #9cabbc; margin-top: -.55rem; margin-bottom: 1.25rem; }
-.qs-card { background: rgba(17,28,43,.78); border: 1px solid rgba(145,160,180,.13); border-radius: 14px; padding: 1rem 1.2rem; }
-div[data-testid="stCaptionContainer"] { color: #91a0b4; }
-div.stButton > button[kind="primary"] { background: #2a877e; border: 1px solid #48d7c1; }
+.stApp { background: #080d16; }
+html, body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+h1, h2, h3 { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.025em; }
+h1 { font-size: clamp(1.9rem, 3.2vw, 2.55rem) !important; line-height: 1.12 !important; }
+h2 { font-size: clamp(1.3rem, 2vw, 1.65rem) !important; }
+.block-container, [data-testid="stMainBlockContainer"] { padding-top: 1.5rem; padding-bottom: 2.5rem; max-width: 1500px !important; width: 100%; }
+[data-testid="stSidebar"] { background: #0d1421; border-right: 1px solid #1e293b; }
+.qs-kicker { color: #2dd4bf; font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.qs-subtitle { color: #a7b4c5; margin-top: -.45rem; margin-bottom: 1.1rem; line-height: 1.55; }
+.qs-hero { background: linear-gradient(135deg, #111b2b 0%, #142338 100%); border: 1px solid #25344a; border-radius: 18px; padding: clamp(1.15rem, 3vw, 2.1rem); }
+.qs-hero h1 { margin: .35rem 0 .6rem; }
+.qs-hero p { color: #a7b4c5; margin: 0; max-width: 60rem; line-height: 1.55; }
+.qs-practice { color: #cbd5e1; font-size: .9rem; }
+.qs-practice strong { color: #5eead4; }
+.qs-feature-copy { color: #a7b4c5; min-height: 3.2rem; line-height: 1.5; }
+.stButton > button, .stPageLink a { min-height: 2.75rem; border-radius: .7rem; transition: border-color .15s ease, background-color .15s ease; }
+.stButton > button:focus-visible, a:focus-visible, input:focus-visible, button:focus-visible { outline: 3px solid #2dd4bf !important; outline-offset: 2px !important; }
+.stButton > button:hover { border-color: #2dd4bf; }
+@media (max-width: 600px) {
+  .block-container, [data-testid="stMainBlockContainer"] { padding-top: 1rem; padding-left: .85rem; padding-right: .85rem; }
+  .qs-hero { border-radius: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
 </style>
-""", unsafe_allow_html=True)
+<span aria-hidden="true" style="display:none">QuantScope theme</span>
+"""
 
-
-@st.cache_data(ttl=900, show_spinner=False)
-def cached_market_data(ticker: str, start: date, end: date, refresh: int) -> MarketData:
-    """Cache either public synthetic bars or the local provider-backed source."""
-    return get_active_market_data(ticker, start, end, force_refresh=bool(refresh))
-
-
-def sidebar() -> tuple[str, date, date, MarketData | None]:
-    with st.sidebar:
-        st.markdown("## Quant<span style='color:#48d7c1'>Scope</span>", unsafe_allow_html=True)
-        st.caption("SYNTHETIC PUBLIC DEMO" if PUBLIC_DEMO else "MARKET INTELLIGENCE · INDIA")
-        st.divider()
-        pages = ["OVERVIEW · Market Overview", "OVERVIEW · Stock Analysis",
-            "RESEARCH · Machine Learning Lab", "RESEARCH · Financial News Intelligence",
-            "RESEARCH · Explainable AI", "RESEARCH · Model Reliability",
-            "SIMULATION · Market Time Machine", "SIMULATION · Strategy Backtesting",
-            "SIMULATION · Human vs AI", "SIMULATION · Black Swan Simulator",
-            "PORTFOLIO · Portfolio Optimizer", "PORTFOLIO · Risk Analytics",
-            "REPORTS · Research Reports", "REPORTS · Reports & Methodology"]
-        selected_page = st.selectbox("Workspace", pages, index=6, label_visibility="collapsed", key="navigation")
-        page = selected_page.split(" · ", maxsplit=1)[1]
-        st.divider()
-        today = date.today()
-        start_default = today - timedelta(days=365 * 3)
-        date_range = st.date_input("History window", (start_default, today - timedelta(days=1)),
-                                   min_value=date.fromisoformat(MIN_DATA_DATE), max_value=today,
-                                   help=("Synthetic weekdays only; dates are a reproducible demo clock." if PUBLIC_DEMO
-                                         else "End date is inclusive. Yahoo Finance may not provide every session."))
-        if isinstance(date_range, tuple) and len(date_range) == 2:
-            start, end = date_range
-        else:
-            start, end = start_default, today - timedelta(days=1)
-        no_sidebar_market = {"Market Time Machine", "Human vs AI", "Financial News Intelligence",
-                             "Black Swan Simulator", "Portfolio Optimizer", "Reports & Methodology"}
-        if page in no_sidebar_market:
-            st.caption("Use the page controls to select instruments and assumptions.")
-        else:
-            st.markdown("**Synthetic demo data**" if PUBLIC_DEMO else "**Market data**")
-            labels = list(DEFAULT_TICKERS)
-            label = st.selectbox("Instrument", labels, index=0)
-            custom = "" if PUBLIC_DEMO else st.text_input("Or enter Yahoo Finance ticker", placeholder="e.g. LT.NS")
-            ticker = custom.strip().upper() or DEFAULT_TICKERS[label]
-            refresh = False if PUBLIC_DEMO else st.button("Refresh provider data", width="stretch")
-            uploaded = st.file_uploader("Import OHLCV CSV", type=["csv"], help="Expected Date, Open, High, Low, Close, Volume. Include Adj Close to adjust OHLC; without it, prices are assumed already adjusted.")
-            if uploaded is not None:
-                try:
-                    market = import_csv_data(uploaded.getvalue(), custom.strip().upper() or None)
-                    market = MarketData(market.ticker, market.frame.loc[(market.frame.index.date >= start) &
-                                       (market.frame.index.date <= end)], market.source, None, False)
-                    st.success(f"Loaded {len(market.frame):,} CSV rows")
-                    return page, start, end, market
-                except Exception as exc:
-                    st.error(str(exc))
-            st.caption("Seeded synthetic bars · no market provider calls" if PUBLIC_DEMO
-                       else "Free public data source · adjusted daily bars")
-    if end <= start:
-        st.error("Choose a start date before the end date.")
-        return page, start, end, None
-    if page in {"Portfolio Optimizer", "Reports & Methodology",
-                "Financial News Intelligence", "Market Time Machine", "Human vs AI",
-                "Black Swan Simulator"}:
-        return page, start, end, None
-    try:
-        market = cached_market_data(ticker, start, end, int(refresh))
-        st.sidebar.caption(f"{market.source} · {len(market.frame):,} sessions" +
-                           (" · stale" if market.stale else " · current"))
-        return page, start, end, market
-    except Exception as exc:
-        st.sidebar.error(f"Market data unavailable: {exc}")
-        return page, start, end, None
-
-
-def render_overview(market: MarketData | None) -> None:
-    title("MARKETS / SNAPSHOT", "Market overview", "A clear view of price, trend and realized risk from the selected historical window.")
+def render_overview(market: MarketData | None = None) -> None:
+    title("OVERVIEW / MARKET", "Market Overview", "See how a selected instrument moved across the chosen history window.")
+    if market is None:
+        market, _, _ = render_market_context("market-overview")
     if market is None or market.frame.empty:
-        st.info("Market bars are unavailable for this selection. Try a different ticker or import an OHLCV CSV.")
+        st.info("Market bars are unavailable for this selection. Try another instrument or upload permitted price history.")
         return
     bars = market.frame
     close = bars["Close"]
     returns = daily_returns(close)
     stats = performance_metrics(returns)
     delta = close.iloc[-1] / close.iloc[-2] - 1 if len(close) > 1 else float("nan")
-    columns = st.columns(5)
-    columns[0].metric("Latest adjusted close", money(float(close.iloc[-1])), percent(delta) + " 1D" if np.isfinite(delta) else None)
-    columns[1].metric("Window return", percent(float(stats["total_return"])))
-    columns[2].metric("Annualized volatility", percent(float(stats["annualized_volatility"])))
-    columns[3].metric("Max drawdown", percent(float(stats["max_drawdown"])))
-    columns[4].metric("Sessions", f"{len(bars):,}")
+    metric_grid([
+        ("Latest price", format_inr(float(close.iloc[-1])),
+         (percent(delta) + " today") if np.isfinite(delta) else None,
+         "Most recent close in this selected price history."),
+        ("Period return", percent(float(stats["total_return"])), None,
+         "The compounded price change over the selected period."),
+        ("Annualized volatility", percent(float(stats["annualized_volatility"])), None,
+         "How widely daily returns varied, scaled to a one-year estimate."),
+        ("Largest decline from a peak", percent(float(stats["max_drawdown"])), None,
+         "The largest percentage drop from an earlier peak in this sample."),
+    ])
+    st.caption(f"{len(bars):,} daily sessions · data through {bars.index[-1]:%d %b %Y}")
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[.76, .24], vertical_spacing=.035)
     fig.add_trace(go.Candlestick(x=bars.index, open=bars.Open, high=bars.High, low=bars.Low, close=bars.Close,
-        name=market.ticker, increasing_line_color=COLORS["green"], decreasing_line_color=COLORS["red"],
+        name=instrument_name(market.ticker), increasing_line_color=COLORS["green"], decreasing_line_color=COLORS["red"],
         increasing_fillcolor=COLORS["green"], decreasing_fillcolor=COLORS["red"]), row=1, col=1)
     for window, color in ((20, COLORS["teal"]), (50, COLORS["blue"])):
         fig.add_trace(go.Scatter(x=bars.index, y=close.rolling(window).mean(), name=f"MA {window}",
                                  line=dict(color=color, width=1.5)), row=1, col=1)
-    fig.add_trace(go.Bar(x=bars.index, y=bars.Volume, name="Volume", marker_color="rgba(115,152,255,.45)"), row=2, col=1)
+    fig.add_trace(go.Bar(x=bars.index, y=bars.Volume, name="Volume", marker_color="rgba(129,140,248,.42)"), row=2, col=1)
     fig.update_layout(**PLOT_LAYOUT, height=520, xaxis_rangeslider_visible=False,
                       legend=dict(orientation="h", y=1.04, x=1, xanchor="right"), hovermode="x unified")
     st.plotly_chart(fig, width="stretch", key="overview_price_chart")
@@ -162,15 +115,18 @@ def render_overview(market: MarketData | None) -> None:
         st.plotly_chart(style_plot(f, 270), width="stretch", key="overview_cumulative")
     with right:
         st.subheader("Recent sessions")
-        st.dataframe(bars.tail(8).iloc[::-1].style.format({c: "{:,.2f}" for c in bars.columns}),
+        table = bars.tail(8).iloc[::-1]
+        st.dataframe(table.style.format({column: format_inr for column in ("Open", "High", "Low", "Close")}),
                      width="stretch", height=270)
-    st.caption(f"Source: {market.source} · Last bar: {bars.index[-1].date()} · Adjusted prices are used where supplied by the source.")
+    st.caption(f"Source: {market.source} · Price adjustments follow the selected data source.")
 
 
-def render_stock(market: MarketData | None) -> None:
-    title("SECURITY / DEEP DIVE", "Stock analysis", "Technical context and return statistics derived from adjusted historical prices.")
+def render_stock(market: MarketData | None = None) -> None:
+    title("OVERVIEW / INSTRUMENT", "Stock Explorer", "Explore price movement, common indicators, and historical risk for one instrument.")
+    if market is None:
+        market, _, _ = render_market_context("stock-explorer")
     if market is None or market.frame.empty:
-        st.info("Load market bars or import a CSV to inspect a security.")
+        st.info("Choose an instrument and load its price history to begin.")
         return
     bars = market.frame
     close, returns = bars.Close, daily_returns(bars.Close)
@@ -182,61 +138,84 @@ def render_stock(market: MarketData | None) -> None:
     except Exception:
         pass
     b = beta(returns, daily_returns(benchmark.frame.Close)) if benchmark is not None and not benchmark.frame.empty else float("nan")
-    metric_values = [("CAGR", percent(float(stats["cagr"]))),
-                     ("Annual vol", percent(float(stats["annualized_volatility"]))),
-                     ("Sharpe", number(float(stats["sharpe"]))),
-                     ("Sortino", number(float(stats["sortino"]))),
-                     ("Historical beta", number(b)),
-                     ("95% daily CVaR", percent(float(stats["historical_cvar"])))]
-    for start_index in (0, 3):
-        row = st.columns(3)
-        for column, (label, value) in zip(row, metric_values[start_index:start_index + 3]):
-            column.metric(label, value)
-    top, bottom = st.columns([1.6, 1])
-    with top:
-        st.subheader("Trend and volatility")
-        features = technical_features(bars)
+    metric_grid([
+        ("Annual return (CAGR)", percent(float(stats["cagr"])), None,
+         "A compounded yearly rate based on the selected historical window."),
+        ("Volatility", percent(float(stats["annualized_volatility"])), None,
+         "A measure of how much daily returns varied; it is not the chance of a loss."),
+        ("Sharpe ratio", number(float(stats["sharpe"])), None,
+         "Historical return above the default zero cash rate, divided by volatility."),
+        ("Sortino ratio", number(float(stats["sortino"])), None,
+         "Historical return relative to downside variation."),
+        ("Beta vs benchmark", number(b), None,
+         "Historical co-movement with the selected market index; it can change over time."),
+        ("95% CVaR", percent(float(stats["historical_cvar"])), None,
+         "Average daily loss among observations at or beyond the 5th-percentile loss cutoff."),
+    ])
+    features = technical_features(bars)
+    panels = st.tabs(["Price and trend", "Momentum", "Historical statistics"])
+    with panels[0]:
         f = go.Figure()
-        f.add_trace(go.Scatter(x=bars.index, y=close, name="Adjusted close", line=dict(color=COLORS["teal"], width=2)))
+        f.add_trace(go.Scatter(x=bars.index, y=close, name="Close", line=dict(color=COLORS["teal"], width=2)))
         for window, color in ((20, COLORS["blue"]), (50, COLORS["amber"])):
-            f.add_trace(go.Scatter(x=bars.index, y=close.rolling(window).mean(), name=f"MA {window}",
+            f.add_trace(go.Scatter(x=bars.index, y=close.rolling(window).mean(), name=f"{window}-session average",
                                    line=dict(color=color, width=1.2)))
         f.update_yaxes(title="Price (₹)")
-        st.plotly_chart(style_plot(f, 330), width="stretch", key="stock_price")
-        vol = go.Figure(go.Scatter(x=features.index, y=features.volatility_20d * 100, name="20D volatility",
+        st.plotly_chart(style_plot(f, 350), width="stretch", key="stock_price")
+        vol = go.Figure(go.Scatter(x=features.index, y=features.volatility_20d * 100, name="20-session volatility",
                                    line=dict(color=COLORS["amber"], width=1.5), fill="tozeroy"))
-        vol.update_yaxes(title="Annualized (%)")
-        st.plotly_chart(style_plot(vol, 220), width="stretch", key="stock_volatility")
-    with bottom:
-        st.subheader("Momentum indicators")
-        rf = go.Figure(go.Scatter(x=bars.index, y=rsi(close), name="RSI 14", line=dict(color=COLORS["teal"], width=1.7)))
+        vol.update_yaxes(title="Annualized volatility (%)")
+        st.plotly_chart(style_plot(vol, 260), width="stretch", key="stock_volatility")
+    with panels[1]:
+        st.caption("RSI compares recent average gains and losses on a 0–100 scale. It describes momentum; it is not a buy or sell signal by itself.")
+        rf = go.Figure(go.Scatter(x=bars.index, y=rsi(close), name="RSI (14 sessions)", line=dict(color=COLORS["teal"], width=1.7)))
         rf.add_hline(y=70, line_dash="dot", line_color=COLORS["red"])
         rf.add_hline(y=30, line_dash="dot", line_color=COLORS["green"])
-        rf.update_yaxes(range=[0, 100], title="RSI")
-        st.plotly_chart(style_plot(rf, 260), width="stretch", key="stock_rsi")
+        rf.update_yaxes(range=[0, 100], title="Relative Strength Index")
+        st.plotly_chart(style_plot(rf, 330), width="stretch", key="stock_rsi")
+    with panels[2]:
         metric_rows = [{"Statistic": k.replace("_", " ").title(), "Value": v} for k, v in stats.items()]
-        st.dataframe(pd.DataFrame(metric_rows), hide_index=True, width="stretch", height=335)
+        st.dataframe(pd.DataFrame(metric_rows), hide_index=True, width="stretch")
     csv = bars.reset_index().to_csv(index=False).encode()
     st.download_button("Download adjusted OHLCV CSV", csv, f"{market.ticker.lower()}_ohlcv.csv", "text/csv")
 
 
-def render_ml(market: MarketData | None) -> None:
-    title("RESEARCH / CLASSIFICATION", "Machine learning lab", "Estimate next-session direction probabilities and inspect strictly chronological out-of-sample results.")
+def _model_lab_inputs(bars: pd.DataFrame):
+    """Keep model fits in the current browser session across UI-only reruns."""
+    digest = __import__("hashlib").sha256(
+        pd.util.hash_pandas_object(bars, index=True).values.tobytes()).hexdigest()
+    cached = st.session_state.get("qs_model_lab_cache")
+    if cached and cached[0] == digest:
+        return cached[1:]
+    features, target = make_dataset(bars)
+    table, report, fitted = evaluate_models(features, target)
+    chosen = report["selected_model_by_validation_f1"]
+    wf = walk_forward_validation(features, target, model_name=chosen)
+    latest = latest_direction_probability(bars, chosen)
+    value = (features, target, table, report, fitted, wf, latest)
+    st.session_state["qs_model_lab_cache"] = (digest, *value)
+    return value
+
+
+def render_ml(market: MarketData | None = None) -> None:
+    title("AI RESEARCH / MODEL TESTS", "Machine Learning Lab", "See how simple models perform on later price observations, with the data split kept in time order.")
+    if market is None:
+        market, _, _ = render_market_context("machine-learning")
     if market is None or market.frame.empty:
-        st.info("Load at least a few years of data for the purged chronological model comparison.")
+        st.info("Choose an instrument and load its history to compare the models.")
         return
     bars = market.frame
     if len(bars) < 400:
-        st.warning("Model comparisons need more history. Choose a longer date range (around two years or more).")
+        st.warning("Model comparisons need more history. Load at least 400 daily sessions, typically around two years or more.")
         return
-    st.caption("Target: next session adjusted close above today's adjusted close. Features use data known at today's close. The final 20% is held out; validation selects the model, and the test block is evaluated once.")
+    st.caption("Simple explanation: each row uses information available by that close and asks whether the next close is higher. Earlier dates train the model; a later block checks it.")
     try:
         with st.spinner("Engineering causal features and evaluating chronological splits…"):
-            features, target = make_dataset(bars)
-            table, report, fitted = evaluate_models(features, target)
-            wf = walk_forward_validation(features, target, model_name=report["selected_model_by_validation_f1"])
+            features, target, table, report, fitted, wf, latest_probability = _model_lab_inputs(bars)
             chosen = report["selected_model_by_validation_f1"]
-            latest_probability = latest_direction_probability(bars, chosen)
+        if beginner_mode():
+            with st.expander("How to read the model scores", expanded=True):
+                st.markdown("**Accuracy** is the share of all guesses that matched. **Precision** asks how often predicted ups were up. **Recall** asks how many actual ups were found. **F1** balances precision and recall. A probability is a model score, not a guaranteed chance of profit.")
         st.subheader("Validation and final holdout")
         validation_columns = ["model", "validation_accuracy", "validation_precision", "validation_recall",
                               "validation_f1", "validation_roc_auc"]
@@ -254,12 +233,18 @@ def render_ml(market: MarketData | None) -> None:
         st.dataframe(test_view, hide_index=True, width="stretch")
         if np.isfinite(latest_probability):
             probability_col, explanation_col = st.columns([1, 2])
-            probability_col.metric("Next-session up probability", percent(latest_probability),
-                help="The selected model is refit on labels known through the latest close. This is not a holdout metric.")
+            probability_col.metric("Model estimate: next close up", percent(latest_probability),
+                help="The validation-selected model was refit on labels whose outcomes are known through the latest close. This is an uncalibrated model output, not a guaranteed probability or a holdout metric.")
             explanation_col.info(f"Selected using validation F1: **{chosen}**. Holdout results did not choose the model.")
-            explanation_col.caption("Current estimate only; the next-session outcome is not yet observed.")
+            explanation_col.caption("Current model score only · the next session has not happened yet.")
         else:
             st.info(f"Selected using validation F1: **{chosen}**. No current probability is available from the latest feature row.")
+        baseline_f1 = float(report["test"]["Majority baseline"]["f1"])
+        selected_f1 = float(report["test"][chosen]["f1"])
+        if selected_f1 < baseline_f1:
+            st.warning(f"On this held-out period, {chosen} scored below the simple majority baseline on F1 ({selected_f1:.3f} vs {baseline_f1:.3f}).")
+        else:
+            st.info(f"On this held-out period, {chosen} scored at or above the majority baseline on F1 ({selected_f1:.3f} vs {baseline_f1:.3f}). This is one historical test sample, not evidence of future results.")
         c1, c2 = st.columns([1, 1])
         with c1:
             st.subheader("Walk-forward validation")
@@ -287,23 +272,36 @@ def render_ml(market: MarketData | None) -> None:
         st.error(f"Model evaluation could not complete: {exc}")
 
 
-def render_backtest(market: MarketData | None) -> None:
-    title("RESEARCH / VIRTUAL EXECUTION", "Strategy backtesting", "Compare rules-based signals with a passive benchmark under explicit next-open costs.")
+def render_backtest(market: MarketData | None = None) -> None:
+    title("SIMULATION / STRATEGY TEST", "Strategy Backtesting", "Compare simple trading rules with buy-and-hold using explicit virtual execution costs.")
+    if market is None:
+        market, _, _ = render_market_context("strategy-backtesting")
     if market is None or market.frame.empty:
-        st.info("Load market bars to run a historical virtual backtest.")
+        st.info("Choose an instrument and load its history to test a strategy.")
         return
     bars = market.frame
     with st.form("backtest_controls"):
-        first, second, third = st.columns(3)
-        strategies = first.multiselect("Strategies", ["Moving-average crossover", "RSI mean reversion",
-            "Momentum", "ML walk-forward", "Buy & hold"], default=["Moving-average crossover", "Buy & hold"])
-        capital = second.number_input("Initial virtual capital (₹)", 1_000, 100_000_000, 100_000, step=10_000)
-        costs = third.number_input("Transaction cost (bps / side)", 0.0, 500.0, 10.0, step=1.0)
-        slippage = first.number_input("Slippage (bps / side)", 0.0, 500.0, 5.0, step=1.0)
-        max_dd = second.selectbox("Drawdown stop", ["Disabled", "10%", "15%", "20%", "25%"], index=0)
-        short, long = third.columns(2)
-        fast = short.number_input("Fast MA", 2, 100, 20)
-        slow = long.number_input("Slow MA", 3, 250, 50)
+        if beginner_mode():
+            st.caption("Start with two easy-to-compare rules. A backtest replays earlier data; it does not predict the next result.")
+            strategies = ["Moving-average crossover", "Buy & hold"]
+            capital = st.number_input("Starting virtual money", 1_000, 100_000_000, 100_000, step=10_000)
+            fee_percent = st.number_input("Trading fees (% per side)", 0.0, 5.0, .10, step=.01,
+                                          help="0.10% equals 10 basis points per side.")
+            slip_percent = st.number_input("Estimated price difference (% per side)", 0.0, 5.0, .05, step=.01,
+                                           help="0.05% equals 5 basis points per side.")
+            costs, slippage = fee_percent * 100, slip_percent * 100
+            max_dd, fast, slow = "Disabled", 20, 50
+        else:
+            first, second, third = st.columns(3)
+            strategies = first.multiselect("Strategies", ["Moving-average crossover", "RSI mean reversion",
+                "Momentum", "ML walk-forward", "Buy & hold"], default=["Moving-average crossover", "Buy & hold"])
+            capital = second.number_input("Initial virtual capital (₹)", 1_000, 100_000_000, 100_000, step=10_000)
+            costs = third.number_input("Transaction cost (bps / side)", 0.0, 500.0, 10.0, step=1.0)
+            slippage = first.number_input("Slippage (bps / side)", 0.0, 500.0, 5.0, step=1.0)
+            max_dd = second.selectbox("Drawdown stop", ["Disabled", "10%", "15%", "20%", "25%"], index=0)
+            short, long = third.columns(2)
+            fast = short.number_input("Fast moving-average sessions", 2, 100, 20)
+            slow = long.number_input("Slow moving-average sessions", 3, 250, 50)
         run = st.form_submit_button("Run virtual backtest", type="primary", width="stretch")
     if not run:
         st.caption("Signals are formed at close and executed at the next available open. Cost and slippage are charged on exposure changes.")
@@ -346,9 +344,9 @@ def render_backtest(market: MarketData | None) -> None:
             name="Buy & hold benchmark", line=dict(color=COLORS["muted"], dash="dash", width=1.5)))
         st.plotly_chart(style_plot(equity_fig, 390), width="stretch", key="backtest_equity")
         table = pd.DataFrame(rows)
-        st.dataframe(table.style.format({"Final equity": "₹{:,.0f}", "P&L": "₹{:,.0f}",
+        st.dataframe(table.style.format({"Final equity": format_inr, "P&L": format_inr,
             "CAGR": "{:.2%}", "Volatility": "{:.2%}", "Max drawdown": "{:.2%}",
-            "Win rate": "{:.2%}", "Gross final equity": "₹{:,.0f}", "Sharpe": "{:.2f}"}),
+            "Win rate": "{:.2%}", "Gross final equity": format_inr, "Sharpe": "{:.2f}"}),
             hide_index=True, width="stretch")
         selected_name = st.selectbox("Trade history", list(results))
         st.dataframe(results[selected_name].trades, hide_index=True, width="stretch", height=280)
@@ -372,10 +370,13 @@ def _portfolio_data(start: date, end: date, tickers: list[str]) -> tuple[pd.Data
     return pd.concat(prices.values(), axis=1).pct_change().dropna(how="any"), errors
 
 
-def render_portfolio(start: date, end: date) -> None:
-    title("PORTFOLIO / ALLOCATION", "Portfolio optimizer", "Explore long-only historical allocations, risk trade-offs and diversification across Indian equities.")
+def render_portfolio(start: date | None = None, end: date | None = None) -> None:
+    title("PORTFOLIO / ALLOCATION", "Portfolio Optimizer", "Compare historical portfolio allocations and see the trade-off between return and risk.")
+    if start is None or end is None:
+        start, end = render_period_context("portfolio-optimizer")
     options = list(EQUITY_TICKERS)
-    selected = st.multiselect("Assets", options, default=options[:3])
+    selected = st.multiselect("Practice stocks" if PUBLIC_DEMO and beginner_mode() else "Assets",
+                              options, default=options[:3], format_func=instrument_name)
     if len(selected) < 2:
         st.info("Select at least two stocks to calculate portfolio risk and efficient allocations.")
         return
@@ -388,7 +389,12 @@ def render_portfolio(start: date, end: date) -> None:
             st.error("Fewer than two usable instruments remain.")
             return
         st.caption(f"{returns.shape[1]} assets · {len(returns):,} aligned return observations · Historical estimates only")
-        mode = st.radio("Allocation", ["Equal weight", "Custom weights", "Minimum volatility", "Maximum historical Sharpe"], horizontal=True)
+        if beginner_mode():
+            mode = "Equal weight"
+            st.caption("Beginner mode starts with an equal share of the virtual allocation for each selected stock.")
+        else:
+            mode = st.radio("Allocation", ["Equal weight", "Custom weights", "Minimum volatility",
+                "Maximum historical Sharpe"], horizontal=True, key="portfolio_advanced_mode")
         if mode == "Equal weight":
             weights = np.repeat(1 / returns.shape[1], returns.shape[1])
         elif mode == "Custom weights":
@@ -406,23 +412,29 @@ def render_portfolio(start: date, end: date) -> None:
         summary = portfolio_summary(returns, weights)
         p_returns = portfolio_returns(returns, weights)
         stats = performance_metrics(p_returns)
-        cards = st.columns(5)
-        cards[0].metric("Historical annual return", percent(summary["annualized_return"]))
-        cards[1].metric("Annualized volatility", percent(summary["annualized_volatility"]))
-        cards[2].metric("Historical Sharpe", number(summary["sharpe"]))
-        cards[3].metric("Max drawdown", percent(float(stats["max_drawdown"])))
-        cards[4].metric("Observations", f"{len(returns):,}")
+        metric_grid([
+            ("Historical annual return", percent(summary["annualized_return"]), None,
+             "A compounded annualized rate measured over this selected history."),
+            ("Annualized volatility", percent(summary["annualized_volatility"]), None,
+             "The portfolio's historical return variation, scaled to one year."),
+            ("Historical Sharpe ratio", number(summary["sharpe"]), None,
+             "Historical excess return relative to measured volatility."),
+            ("Largest decline from a peak", percent(float(stats["max_drawdown"])), None,
+             "The largest drop from an earlier portfolio peak in the selected sample."),
+        ])
+        st.caption(f"{len(returns):,} aligned daily return observations · estimated from this period only")
         st.subheader("Diversification analysis")
-        d1, d2 = st.columns(2)
-        d1.metric("Diversification ratio", number(summary["diversification_ratio"]),
-                  help="Weighted average asset volatility divided by portfolio volatility; higher means more historical volatility reduction.")
-        d2.metric("Effective number of holdings", number(summary["effective_assets"]),
-                  help="Inverse Herfindahl concentration, 1 / sum(weight²). Equal weights give the selected asset count.")
+        metric_grid([
+            ("Diversification ratio", number(summary["diversification_ratio"]), None,
+             "Weighted average asset volatility divided by portfolio volatility; higher means more historical volatility reduction."),
+            ("Effective number of holdings", number(summary["effective_assets"]), None,
+             "Inverse Herfindahl concentration, 1 / sum(weight²). Equal weights give the selected asset count."),
+        ])
         left, right = st.columns([1, 1])
         with left:
             st.subheader("Selected allocation")
-            allocation = pd.DataFrame({"Ticker": returns.columns, "Weight": weights})
-            f = px.pie(allocation, values="Weight", names="Ticker", hole=.62,
+            allocation = pd.DataFrame({"Instrument": [instrument_name(ticker) for ticker in returns.columns], "Weight": weights})
+            f = px.pie(allocation, values="Weight", names="Instrument", hole=.62,
                        color_discrete_sequence=[COLORS["teal"], COLORS["blue"], COLORS["green"], COLORS["amber"], "#b08aff", "#ff8a6f"])
             st.plotly_chart(style_plot(f, 340), width="stretch", key="allocation_pie")
             st.dataframe(allocation.style.format({"Weight": "{:.2%}"}), hide_index=True, width="stretch")
@@ -440,7 +452,7 @@ def render_portfolio(start: date, end: date) -> None:
             color_continuous_scale=[[0, "#275d6b"], [.5, "#48d7c1"], [1, "#f2c46d"]], opacity=.65,
             labels={"annualized_volatility": "Annualized volatility", "annualized_return": "Annualized historical return"})
         frontier.add_trace(go.Scatter(x=efficient.annualized_volatility, y=efficient.annualized_return,
-            name="Minimum-risk frontier", mode="lines", line=dict(color="#ffffff", width=2.5)))
+                name="Minimum-risk frontier", mode="lines", line=dict(color="#f1f5f9", width=2)))
         frontier.add_trace(go.Scatter(x=[summary["annualized_volatility"]], y=[summary["annualized_return"]],
             name="Selected", mode="markers", marker=dict(size=13, color="#ffffff", symbol="diamond")))
         frontier.update_xaxes(tickformat=".0%")
@@ -453,12 +465,17 @@ def render_portfolio(start: date, end: date) -> None:
         st.error(f"Portfolio calculation could not complete: {exc}")
 
 
-def render_risk(market: MarketData | None, start: date, end: date) -> None:
+def render_risk(market: MarketData | None = None, start: date | None = None,
+                end: date | None = None) -> None:
     benchmark_name = "synthetic market index" if PUBLIC_DEMO else "NIFTY 50 benchmark"
-    title("RISK / DISTRIBUTION", "Risk analytics", f"Return distribution, tail risk and co-movement with the {benchmark_name}.")
+    title("PORTFOLIO / RISK", "Risk Analytics", f"Understand price variation, peak-to-trough declines, and the relationship to the {benchmark_name}.")
+    if market is None:
+        market, start, end = render_market_context("risk-analytics")
     if market is None or market.frame.empty:
-        st.info("Load market bars to calculate risk statistics.")
+        st.info("Choose an instrument and load its history to see the risk measures.")
         return
+    start = start or market.frame.index[0].date()
+    end = end or market.frame.index[-1].date()
     returns = daily_returns(market.frame.Close)
     stats = performance_metrics(returns)
     benchmark = None
@@ -468,12 +485,18 @@ def render_risk(market: MarketData | None, start: date, end: date) -> None:
         except Exception:
             pass
     beta_value = beta(returns, daily_returns(benchmark.frame.Close)) if benchmark is not None and not benchmark.frame.empty else float("nan")
-    columns = st.columns(5)
-    columns[0].metric("Annual volatility", percent(float(stats["annualized_volatility"])))
-    columns[1].metric("Maximum drawdown", percent(float(stats["max_drawdown"])))
-    columns[2].metric("95% historical VaR", percent(float(stats["historical_var"])))
-    columns[3].metric("95% historical CVaR", percent(float(stats["historical_cvar"])))
-    columns[4].metric("Beta vs synthetic index" if PUBLIC_DEMO else "Beta vs NIFTY 50", number(beta_value))
+    metric_grid([
+        ("Annual volatility", percent(float(stats["annualized_volatility"])), None,
+         "A measure of how widely daily returns varied, scaled to one year."),
+        ("Maximum drawdown", percent(float(stats["max_drawdown"])), None,
+         "The largest loss from a previous peak to a later trough in this sample."),
+        ("95% historical VaR", percent(float(stats["historical_var"])), None,
+         "The 5th-percentile daily loss cutoff in the selected historical sample; it is not a worst-case limit."),
+        ("95% historical CVaR", percent(float(stats["historical_cvar"])), None,
+         "Average loss among the sample observations at or beyond the historical VaR cutoff."),
+        (("Beta vs generated index" if PUBLIC_DEMO else "Beta vs NIFTY 50"), number(beta_value), None,
+         "Historical co-movement with the selected benchmark; it can change over time."),
+    ])
     left, right = st.columns([1.1, 1])
     with left:
         st.subheader("Daily return distribution")
@@ -490,14 +513,23 @@ def render_risk(market: MarketData | None, start: date, end: date) -> None:
             line=dict(color=COLORS["red"], width=1.5), fillcolor="rgba(255,107,120,.12)", name="Drawdown"))
         fig.update_yaxes(title="From prior peak (%)")
         st.plotly_chart(style_plot(fig, 330), width="stretch", key="risk_drawdown")
-    st.subheader("Metric definitions")
     benchmark_note = ("The comparison index is synthetic and generated with the same seeded demo process."
                       if PUBLIC_DEMO else "Beta is sample covariance with NIFTY 50 divided by NIFTY 50 sample variance. `^NSEI` is a price index, not a total-return index.")
-    st.markdown("**Historical VaR (95%)** is the 5th percentile loss cutoff of observed daily returns. **CVaR** is the mean loss among observations at or beyond that cutoff. " + benchmark_note + " These backward-looking estimates can miss regime changes and tail events.")
+    with st.expander("What these risk measures mean" if beginner_mode() else "Method and assumptions"):
+        st.markdown("If a virtual portfolio rises to ₹1,00,000 and later falls to ₹75,000, its drawdown from that peak is 25%. Historical VaR is a sample quantile, not a guarantee that losses stop at the displayed number. CVaR averages the observations beyond that cutoff. " + benchmark_note + " All measures are backward-looking and may miss regime changes or tail events.")
 
 
 def render_reports() -> None:
-    title("REFERENCE / AUDIT TRAIL", "Reports & methodology", "Definitions, assumptions and reproducibility notes for the analytics in QuantScope.")
+    title("RESOURCES / RESEARCH METHOD", "Methodology", "Understand the assumptions behind QuantScope's market, model, replay, and risk calculations.")
+    if beginner_mode():
+        st.info("QuantScope uses historical examples to explain methods. A backtest, model score, or risk estimate cannot guarantee a future result.")
+        with st.expander("Formulas and detailed assumptions"):
+            _render_method_formulas()
+    else:
+        _render_method_formulas()
+
+
+def _render_method_formulas() -> None:
     st.subheader("Return and risk conventions")
     formulas = [
         ("Simple daily return", "rₜ = Pₜ / Pₜ₋₁ − 1", "Adjusted closes; first observation omitted."),
@@ -531,48 +563,247 @@ def render_reports() -> None:
 - Portfolio optimizers are long-only and fully invested. Historical means and covariance drive expected return and risk; small changes in sample period can materially change allocations.
 """)
     st.subheader("Data exports")
-    st.caption("Market, model and strategy CSV exports are available on their respective pages. QuantScope does not ship price history or report fitted results without running on an identified data window.")
-    st.warning("Educational research only. Historical results and model probabilities do not guarantee future performance. Nothing here is investment advice or an offer to trade.")
+    st.caption("Market, model, and strategy exports are available on their pages. Missing results remain unavailable instead of being filled with sample values.")
+    st.warning("Educational research only. Nothing here is investment advice, a brokerage service, or an offer to trade.")
+
+
+_NAV_DEFINITION = [
+    ("Overview", [
+        ("dashboard", "Dashboard", ":material/dashboard:"),
+        ("market-overview", "Market Overview", ":material/monitoring:"),
+        ("stock-explorer", "Stock Explorer", ":material/candlestick_chart:"),
+    ]),
+    ("AI Research", [
+        ("machine-learning", "Machine Learning Lab", ":material/psychology:"),
+        ("ai-explanations", "AI Explanations", ":material/insights:"),
+        ("model-reliability", "Model Reliability", ":material/verified_user:"),
+        ("news-sentiment", "News Sentiment", ":material/article:"),
+    ]),
+    ("Simulations", [
+        ("time-machine", "Market Time Machine", ":material/history:"),
+        ("human-vs-ai", "Human vs AI", ":material/compare_arrows:"),
+        ("strategy-backtesting", "Strategy Backtesting", ":material/query_stats:"),
+    ]),
+    ("Portfolio & Risk", [
+        ("portfolio-optimizer", "Portfolio Optimizer", ":material/pie_chart:"),
+        ("risk-analytics", "Risk Analytics", ":material/shield:"),
+        ("stress-simulator", "Stress Simulator", ":material/bolt:"),
+    ]),
+    ("Resources", [
+        ("research-reports", "Research Reports", ":material/description:"),
+        ("learn-finance", "Learn Finance", ":material/school:"),
+        ("methodology", "Methodology", ":material/menu_book:"),
+    ]),
+]
+
+
+def _route_renderer(page_key: str):
+    def render() -> None:
+        render_route(page_key)
+    render.__name__ = f"render_{page_key.replace('-', '_')}"
+    return render
+
+
+def _build_navigation():
+    groups: dict[str, list[st.Page]] = {}
+    pages: dict[str, st.Page] = {}
+    for group, definitions in _NAV_DEFINITION:
+        groups[group] = []
+        for page_key, label, icon in definitions:
+            page = st.Page(_route_renderer(page_key), title=label, icon=icon,
+                           url_path=page_key, default=(page_key == "dashboard"))
+            groups[group].append(page)
+            pages[page_key] = page
+    return groups, pages
+
+
+PAGE_GROUPS, PAGE_BY_KEY = _build_navigation()
+
+
+def _public_notice() -> None:
+    if not PUBLIC_DEMO:
+        st.caption("Local research mode · use permitted historical data or files you have rights to process.")
+        return
+    st.info("Practice mode · Simulated prices and virtual money. No real trades are placed.",
+            icon=":material/science:")
+    with st.expander("About practice mode · generated prices, privacy, and research limits"):
+        st.markdown("""
+- Prices and the benchmark path are deterministic generated examples; they are not exchange prices or investment research.
+- Replay state and uploaded CSV content stay in temporary app memory under a random session link and survive refresh while the worker stays running. Sessions expire after six inactive hours or a worker restart. Do not share the link or upload sensitive data.
+- No headlines are bundled, and no market-data provider is contacted.
+- Local mode also supports historical market research using permitted provider data or user-supplied files.
+- QuantScope is educational software, not investment advice or a trading service.
+""")
+
+
+def _render_dashboard_snapshot() -> None:
+    engine = st.session_state.get("replay_engine")
+    if engine is None:
+        metric_grid([
+            ("Virtual portfolio value", "—", None, "Start a simulation to see your current virtual account value."),
+            ("Profit or loss", "—", None, "No simulation has run in this browser session."),
+            ("Portfolio return", "—", None, "The dashboard does not invent a portfolio result."),
+            ("Largest decline", "—", None, "Risk measures appear after you start and advance a simulation."),
+        ])
+        st.caption("Benchmark comparison is available inside a simulation. Nothing here is a real account balance.")
+        return
+    summary = engine.summary()
+    human_rows = summary.loc[summary["Competitor"].eq("Human")]
+    if human_rows.empty:
+        st.info("This simulation does not contain a human portfolio summary yet.")
+        return
+    human = human_rows.iloc[0]
+    pnl = float(human["Portfolio value"]) - float(engine.config.initial_capital)
+    metric_grid([
+        ("Virtual portfolio value", money(float(human["Portfolio value"])), None,
+         "Current cash plus the marked value of virtual holdings in this session."),
+        ("Profit or loss", money(pnl), None,
+         "Current virtual value minus starting virtual capital; includes open holdings."),
+        ("Portfolio return", percent(float(human["Total return"])), None,
+         "Return for this simulation from its start through the current session."),
+        ("Largest decline", percent(float(human["Max drawdown"])), None,
+         "Largest peak-to-trough decline recorded so far in this virtual portfolio."),
+    ])
+    benchmark = summary.loc[summary["Competitor"].str.contains("benchmark|index", case=False, regex=True)]
+    if benchmark.empty:
+        st.caption("No benchmark was added to this simulation.")
+    else:
+        st.caption(f"Benchmark comparison · {benchmark.iloc[0]['Competitor']}: {percent(float(benchmark.iloc[0]['Total return']))} through {engine.current_date:%d %b %Y}")
+
+
+def _render_dashboard_chart() -> None:
+    engine = st.session_state.get("replay_engine")
+    if engine is not None:
+        curves = engine.equity_frame()
+        if curves.empty:
+            st.info("Advance this simulation to build a portfolio performance chart.")
+            return
+        fig = px.line(curves, x="date", y="equity", color="Competitor",
+                      labels={"date": "Session", "equity": "Virtual value (₹)"})
+        fig.update_yaxes(tickprefix="₹", tickformat="~s")
+        fig = adaptive_date_axis(style_plot(fig, 320), curves["date"])
+        st.plotly_chart(fig, width="stretch", key="dashboard_simulation_chart")
+        return
+    if PUBLIC_DEMO:
+        begin, finish = default_history()
+        data = cached_market_data(BENCHMARK_TICKER, begin, finish, False)
+        fig = go.Figure(go.Scatter(x=data.frame.index, y=data.frame.Close, mode="lines",
+            name="Generated index example", line=dict(color=COLORS["teal"], width=2),
+            fill="tozeroy", fillcolor="rgba(45,212,191,.09)"))
+        fig.update_yaxes(title="Generated index level")
+        st.plotly_chart(style_plot(fig, 300), width="stretch", key="dashboard_demo_chart")
+        st.caption("Generated market example only · not portfolio performance, market history, or a forecast.")
+    else:
+        st.info("Your portfolio chart appears after you start a simulation. Choose a market page to load permitted historical data.")
+
+
+def _render_feature_card(page_key: str, heading: str, copy: str) -> None:
+    with st.container(border=True):
+        st.subheader(heading)
+        st.markdown(f'<div class="qs-feature-copy">{copy}</div>', unsafe_allow_html=True)
+        st.page_link(PAGE_BY_KEY[page_key], label=f"Open {heading}", width="stretch")
+
+
+def render_dashboard() -> None:
+    st.markdown('<div class="qs-hero"><div class="qs-kicker">QUANTSCOPE / RESEARCH WORKSPACE</div><h1>Explore markets. Test strategies. Understand AI.</h1><p>Practice investing with virtual money, compare decisions with automated strategies, and learn how financial risk works.</p></div>', unsafe_allow_html=True)
+    action_left, action_right = st.columns(2)
+    if action_left.button("Start a simulation", type="primary", width="stretch", key="dashboard_start_simulation"):
+        st.switch_page(PAGE_BY_KEY["time-machine"])
+    action_right.page_link(PAGE_BY_KEY["machine-learning"], label="Explore AI models", width="stretch")
+    action_left.page_link(PAGE_BY_KEY["risk-analytics"], label="Analyze portfolio risk", width="stretch")
+    if action_right.button("Take a guided tour", width="stretch", key="dashboard_start_tour"):
+        st.session_state["qs_tour_step"] = 0
+        st.session_state["qs_tour_dismissed"] = False
+        st.rerun()
+
+    _render_dashboard_snapshot()
+    st.subheader("Generated market example" if PUBLIC_DEMO and st.session_state.get("replay_engine") is None
+                 else "Portfolio path")
+    _render_dashboard_chart()
+    render_guided_tour(PAGE_BY_KEY)
+
+    st.subheader("Explore QuantScope")
+    first_row = st.columns(2)
+    second_row = st.columns(2)
+    with first_row[0]:
+        _render_feature_card("time-machine", "Market Time Machine", "Travel through historical or simulated markets and schedule virtual trades.")
+    with first_row[1]:
+        _render_feature_card("human-vs-ai", "Human vs AI", "Compare your session with automated strategies on the same virtual dates.")
+    with second_row[0]:
+        _render_feature_card("machine-learning", "AI Intelligence", "Inspect chronological model tests, baselines, and limitations.")
+    with second_row[1]:
+        _render_feature_card("stress-simulator", "Risk Simulator", "Explore how portfolio paths respond to stated stress assumptions.")
+
+    engine = st.session_state.get("replay_engine")
+    st.subheader("Recent simulation activity")
+    if engine is None or not engine.trades:
+        st.info("No simulation activity yet. Start a simulation to create your own virtual trade history.")
+    else:
+        recent = pd.DataFrame(engine.trades[-5:]).iloc[::-1]
+        st.dataframe(recent, hide_index=True, width="stretch")
+
+
+def render_route(page_key: str) -> None:
+    if page_key == "dashboard":
+        render_dashboard()
+    elif page_key == "market-overview":
+        render_overview()
+    elif page_key == "stock-explorer":
+        render_stock()
+    elif page_key == "machine-learning":
+        render_ml()
+    elif page_key == "ai-explanations":
+        render_explainability(None)
+    elif page_key == "model-reliability":
+        render_reliability(None)
+    elif page_key == "news-sentiment":
+        render_news(None, None)
+    elif page_key == "time-machine":
+        render_time_machine(*default_history())
+    elif page_key == "human-vs-ai":
+        render_human_vs_ai()
+    elif page_key == "strategy-backtesting":
+        render_backtest()
+    elif page_key == "portfolio-optimizer":
+        render_portfolio()
+    elif page_key == "risk-analytics":
+        render_risk()
+    elif page_key == "stress-simulator":
+        render_stress(None, None)
+    elif page_key == "research-reports":
+        render_research_reports(None, None, None)
+    elif page_key == "learn-finance":
+        render_glossary(PAGE_BY_KEY)
+    elif page_key == "methodology":
+        render_reports()
+    else:
+        st.error("This workspace is unavailable.")
 
 
 def main() -> None:
+    page = st.navigation(PAGE_GROUPS, position="hidden")
+    st.html(APP_CSS)
     if PUBLIC_DEMO:
-        st.info("**Public synthetic demo** · Instrument prices and benchmark paths are deterministic generated data, not real market data or research evidence. No live provider is queried. Uploaded files and replay state stay in this browser session and are not saved to a shared database.")
-        with st.expander("Quick start · 30 seconds"):
-            st.markdown("1. Pick one of the 14 workspaces in the sidebar.\n2. Explore seeded demo prices in Overview, Research, Portfolio, and Stress.\n3. In Market Time Machine, create a replay and place a virtual order; reset the browser session to clear it.\n4. News analysis has no bundled headlines. Upload a CSV only when you have rights to use its contents.")
-    page, start, end, market = sidebar()
-    if page == "Market Overview":
-        render_overview(market)
-    elif page == "Stock Analysis":
-        render_stock(market)
-    elif page == "Machine Learning Lab":
-        render_ml(market)
-    elif page == "Strategy Backtesting":
-        render_backtest(market)
-    elif page == "Portfolio Optimizer":
-        render_portfolio(start, end)
-    elif page == "Risk Analytics":
-        render_risk(market, start, end)
-    elif page == "Reports & Methodology":
-        render_reports()
-    elif page == "Market Time Machine":
-        render_time_machine(start, end)
-    elif page == "Human vs AI":
-        render_human_vs_ai()
-    elif page == "Model Reliability":
-        render_reliability(market)
-    elif page == "Explainable AI":
-        render_explainability(market)
-    elif page == "Black Swan Simulator":
-        render_stress(start, end)
-    elif page == "Financial News Intelligence":
-        render_news(start, end)
-    elif page == "Research Reports":
-        render_research_reports(market, start, end)
+        session_token = ensure_public_session_token()
+        if st.session_state.get("_qs_public_session_token") != session_token:
+            st.session_state["replay_engine"] = load_public_replay(session_token)
+            st.session_state["_qs_public_session_token"] = session_token
+    st.session_state.setdefault("qs_experience_mode", "Beginner")
+    selected_group = next(group for group, pages in PAGE_GROUPS.items() if page in pages)
+    with st.sidebar:
+        st.markdown("## QuantScope")
+        st.caption("SYNTHETIC PRACTICE" if PUBLIC_DEMO else "LOCAL RESEARCH")
+        st.radio("Experience mode", ["Beginner", "Advanced"], horizontal=True,
+                 key="qs_experience_mode", help="Changes explanations and visible controls. Calculations stay the same.")
+        st.caption(f"Selected · {page.title}")
+        for group, pages in PAGE_GROUPS.items():
+            with st.expander(group, expanded=(group == selected_group)):
+                for destination in pages:
+                    st.page_link(destination, label=destination.title, icon=destination.icon, width="stretch")
+    _public_notice()
+    page.run()
     st.divider()
-    footer = ("QuantScope · Synthetic public demo · Not market data, investment research, or a forecast"
-              if PUBLIC_DEMO else "QuantScope · Educational analytics · Market data is delayed or historical and subject to provider availability.")
-    st.caption(footer)
+    st.caption("QuantScope · Educational financial research · Historical and generated data cannot guarantee future outcomes.")
 
 
 if __name__ == "__main__":

@@ -14,12 +14,12 @@ RISK_FREE_RATE = 0.0
 
 if PUBLIC_DEMO:
     DEFAULT_TICKERS = {
-        "Demo Equity A": "DEMO_EQ_A",
-        "Demo Equity B": "DEMO_EQ_B",
-        "Demo Equity C": "DEMO_EQ_C",
-        "Demo Equity D": "DEMO_EQ_D",
-        "Demo Equity E": "DEMO_EQ_E",
-        "Demo Equity F": "DEMO_EQ_F",
+        "Demo Stock A": "DEMO_EQ_A",
+        "Demo Stock B": "DEMO_EQ_B",
+        "Demo Stock C": "DEMO_EQ_C",
+        "Demo Stock D": "DEMO_EQ_D",
+        "Demo Stock E": "DEMO_EQ_E",
+        "Demo Stock F": "DEMO_EQ_F",
         "Synthetic Market Index": "DEMO_INDEX",
     }
     BENCHMARK_TICKER = "DEMO_INDEX"

@@ -17,7 +17,10 @@ from sklearn.metrics import accuracy_score, brier_score_loss, f1_score
 from quantscope.analytics.indicators import technical_features
 from quantscope.config import (BENCHMARK_TICKER, DB_PATH, DEFAULT_TICKERS,
                                EQUITY_TICKERS, PUBLIC_DEMO)
-from quantscope.dashboard.components import COLORS, money, number, percent, style_plot, title
+from quantscope.dashboard.components import (COLORS, adaptive_date_axis, format_inr, metric_grid, money,
+    number, percent, signed_percent, style_plot, title)
+from quantscope.dashboard.sessions import current_public_session_token, save_public_replay
+from quantscope.dashboard.ui import beginner_mode, instrument_name, render_market_context, render_period_context
 from quantscope.data.market_data import get_active_market_data, get_active_replay_market_data
 from quantscope.data.replay_import import import_raw_replay_csv
 from quantscope.ml.explainability import (explain_local, global_importance,
@@ -68,40 +71,144 @@ def _model_inputs(bars: pd.DataFrame):
     return value
 
 
-def _draw_replay(engine: ReplayEngine) -> None:
+def _human_summary(engine: ReplayEngine) -> pd.Series:
+    return engine.summary().loc[lambda frame: frame.Competitor.eq("Human")].iloc[0]
+
+
+def _draw_replay(engine: ReplayEngine, *, key_prefix: str = "replay") -> None:
+    """Show a readable current account and a same-session strategy comparison."""
     summary = engine.summary()
-    human = summary.loc[summary.Competitor.eq("Human")].iloc[0]
-    a, b, c, d = st.columns(4)
-    a.metric("Replay date", engine.current_date.strftime("%d %b %Y"))
-    b.metric("Human portfolio", money(float(human["Portfolio value"])), percent(float(human["Total return"])))
-    c.metric("Realized P&L", money(float(human["Realized P&L"])))
-    d.metric("Unrealized P&L", money(float(human["Unrealized P&L"])))
+    human = _human_summary(engine)
+    metric_grid([
+        ("Available cash", money(float(human["Cash"])), None,
+         "Virtual cash after completed fills and costs. Pending orders have not used cash yet."),
+        ("Portfolio value", money(float(human["Portfolio value"])), None,
+         "Available cash plus the latest marked value of current holdings."),
+        ("Profit or loss", money(float(human["Portfolio value"]) - engine.config.initial_capital), None,
+         "Current portfolio value minus starting virtual money, including open holdings."),
+        ("Return", percent(float(human["Total return"])), None,
+         "Change in virtual portfolio value from the start of this replay."),
+        ("Simulation date", engine.current_date.strftime("%d %b %Y"), None,
+         "The latest completed session in the replay clock."),
+    ], columns=3)
     curves = engine.equity_frame()
-    if not curves.empty:
-        chart = px.line(curves, x="date", y="equity", color="Competitor", labels={
-            "date": "Session", "equity": "Portfolio value (₹)"})
-        chart.update_layout(yaxis_tickprefix="₹", yaxis_tickformat=",.0f")
-        st.plotly_chart(style_plot(chart, 380), width="stretch", key="replay_equity")
-    st.subheader("Performance leaderboard")
-    st.dataframe(summary.style.format({"Portfolio value": "₹{:,.0f}", "Cash": "₹{:,.0f}",
-        "Realized P&L": "₹{:,.0f}", "Unrealized P&L": "₹{:,.0f}", "Total return": "{:.2%}",
-        "Annualized volatility": "{:.2%}", "Max drawdown": "{:.2%}", "Sharpe": "{:.2f}",
-        "Win rate": "{:.2%}", "Transaction costs": "₹{:,.0f}", "Dividends": "₹{:,.0f}"}),
-        hide_index=True, width="stretch")
+    performance_tab, price_tab = st.tabs(["Portfolio performance", "Stock price"])
+    with performance_tab:
+        if curves.empty:
+            st.info("Advance the simulation to build a performance path.")
+        else:
+            chart = px.line(curves, x="date", y="equity", color="Competitor", labels={
+                "date": "Session", "equity": "Virtual value (₹)"})
+            chart.update_layout(yaxis_tickprefix="₹", yaxis_tickformat="~s")
+            chart = adaptive_date_axis(style_plot(chart, 360), curves["date"])
+            st.plotly_chart(chart, width="stretch", key=f"{key_prefix}_equity")
+    with price_tab:
+        stock_tickers = [ticker for ticker in engine.available_tickers if ticker != BENCHMARK_TICKER]
+        chart_ticker = st.selectbox("Stock", stock_tickers, format_func=instrument_name,
+                                    key=f"{key_prefix}_chart_ticker")
+        visible = engine.bars_as_of(chart_ticker)
+        price_figure = go.Figure(go.Scatter(x=visible.index, y=visible.Close, mode="lines",
+            name=instrument_name(chart_ticker), line=dict(color=COLORS["teal"], width=2)))
+        price_figure.update_yaxes(title="Historical session close (₹)")
+        price_figure = adaptive_date_axis(style_plot(price_figure, 340), visible.index)
+        st.plotly_chart(price_figure, width="stretch", key=f"{key_prefix}_price")
+
+    pending = [engine._order_by_id(order_id) for order_id in engine.pending_order_ids
+               if engine._order_by_id(order_id)["owner"] == "Human"]
+    if pending:
+        pending_rows = []
+        for order in pending:
+            future_sessions = engine.market[order["ticker"]].index[
+                engine.market[order["ticker"]].index > engine.current_date]
+            next_session = future_sessions[0].strftime("%d %b %Y") if len(future_sessions) else "No later session loaded"
+            pending_rows.append({"Stock": instrument_name(order["ticker"]), "Side": order["side"],
+                "Shares": f"{order['shares']:g}", "Scheduled after": pd.Timestamp(order["placed_date"]).strftime("%d %b %Y"),
+                "Next available open": next_session, "Status": "Pending"})
+        pending_view = pd.DataFrame(pending_rows)
+        st.info("Your virtual trade is pending. It will execute at the next available opening price for that stock, with the configured virtual fees and slippage.")
+        st.dataframe(pending_view, hide_index=True, width="stretch")
+
+    with st.expander("Strategy leaderboard and performance details", expanded=False):
+        leaderboard = summary.copy()
+        leaderboard.insert(0, "Rank", leaderboard["Total return"].rank(method="min", ascending=False).astype(int))
+        leaderboard["Competitor"] = leaderboard["Competitor"].replace({
+            "Human": "Your portfolio", "ML strategy": "ML strategy",
+            "Moving-average crossover": "Moving average", "RSI strategy": "RSI strategy",
+            "Buy and hold": "Buy and hold"})
+        currency_columns = ("Portfolio value", "Cash", "Realized P&L", "Unrealized P&L", "Transaction costs", "Dividends")
+        st.dataframe(leaderboard.style.format({**{column: format_inr for column in currency_columns},
+            "Total return": "{:+.2%}", "Annualized volatility": "{:.2%}", "Max drawdown": "{:.2%}",
+            "Sharpe": "{:.2f}", "Win rate": "{:.2%}"}),
+            hide_index=True, width="stretch")
+        st.caption("All competitors use the same starting virtual capital and replay dates. Results describe this run only; a higher return can come with a deeper decline or more trading costs.")
+
     holdings = engine.portfolios["Human"]["holdings"]
-    holdings_rows = [{"Ticker": ticker, "Shares": quantity,
+    holding_rows = [{"Stock": instrument_name(ticker), "Shares": quantity,
         "Average cost": engine.portfolios["Human"]["average_cost"].get(ticker, np.nan)}
         for ticker, quantity in holdings.items()]
+    trade_rows = []
+    for trade in engine.trades[-20:][::-1]:
+        if trade["owner"] != "Human":
+            continue
+        trade_rows.append({"Date": pd.Timestamp(trade["date"]).strftime("%d %b %Y"),
+            "Stock": instrument_name(trade["ticker"]), "Side": trade["side"],
+            "Shares": trade["shares"], "Fill price": trade["fill_price"],
+            "Fee": trade["fee"], "Status": "Filled"})
     left, right = st.columns(2)
-    left.subheader("Human holdings")
-    left.dataframe(pd.DataFrame(holdings_rows, columns=["Ticker", "Shares", "Average cost"]),
-        hide_index=True, width="stretch")
-    right.subheader("Recent trades")
-    right.dataframe(pd.DataFrame(engine.trades[-20:]), hide_index=True, width="stretch", height=280)
-    st.download_button("Download replay leaderboard CSV", summary.to_csv(index=False).encode(),
-        "quantscope_replay_leaderboard.csv", "text/csv", key="replay_summary_download")
-    st.download_button("Download replay trades CSV", pd.DataFrame(engine.trades).to_csv(index=False).encode(),
-        "quantscope_replay_trades.csv", "text/csv", key="replay_trades_download")
+    with left:
+        st.subheader("Current holdings")
+        if holding_rows:
+            st.dataframe(pd.DataFrame(holding_rows).style.format({"Shares": "{:g}",
+                "Average cost": lambda value: format_inr(value, 2)}),
+                         hide_index=True, width="stretch")
+        else:
+            st.caption("No virtual holdings yet. Schedule a buy, then advance the replay clock.")
+    with right:
+        st.subheader("Transaction history")
+        if trade_rows:
+            st.dataframe(pd.DataFrame(trade_rows).style.format({"Shares": "{:g}",
+                "Fill price": lambda value: format_inr(value, 2), "Fee": lambda value: format_inr(value, 2)}),
+                         hide_index=True, width="stretch", height=280)
+        else:
+            st.caption("Completed virtual trades will appear here.")
+    with st.expander("Download session data"):
+        st.download_button("Download strategy leaderboard CSV", summary.to_csv(index=False).encode(),
+            "quantscope_replay_leaderboard.csv", "text/csv", key=f"{key_prefix}_summary_download")
+        human_trades = pd.DataFrame([trade for trade in engine.trades if trade["owner"] == "Human"])
+        st.download_button("Download your trade history CSV", human_trades.to_csv(index=False).encode(),
+            "quantscope_replay_trades.csv", "text/csv", key=f"{key_prefix}_trades_download")
+
+
+def _load_replay(tickers: list[str], first_date: date, latest: date, initial: float,
+                 fee_bps: float, slip_bps: float, store: ReplayStore | None,
+                 raw_csv: bytes | None = None) -> ReplayEngine:
+    snapshots: dict[str, pd.DataFrame] = {}
+    failures: list[str] = []
+    with st.spinner("Loading market bars and preparing strategy comparisons…"):
+        for ticker in tickers:
+            if raw_csv is not None and ticker == next((item for item in tickers if item != BENCHMARK_TICKER), None):
+                continue
+            # Extra pre-start history lets the point-in-time model strategy warm up
+            # before the scored replay begins. The replay clock still starts later.
+            history_floor = max(date(2020 if PUBLIC_DEMO else 2000, 1, 1), first_date - timedelta(days=730))
+            try:
+                snapshots[ticker] = _cached_raw(ticker, history_floor, latest)
+            except Exception as exc:
+                failures.append(f"{instrument_name(ticker)}: {exc}")
+    first_stock = next((item for item in tickers if item != BENCHMARK_TICKER), None)
+    if raw_csv is not None and first_stock:
+        try:
+            snapshots[first_stock] = import_raw_replay_csv(raw_csv, first_stock)
+        except Exception as exc:
+            failures.append(f"CSV: {exc}")
+    if failures:
+        st.warning("Some inputs could not be loaded: " + "; ".join(failures))
+    snapshots = {ticker: frame for ticker, frame in snapshots.items() if frame is not None and not frame.empty}
+    if not snapshots:
+        raise ValueError("No usable market history was found. Try another date range or instrument.")
+    return ReplayEngine(snapshots, ReplayConfig(start_date=first_date.isoformat(),
+        initial_capital=float(initial), transaction_cost_bps=float(fee_bps),
+        slippage_bps=float(slip_bps)), store=store)
 
 
 @st.fragment(run_every=1)
@@ -128,106 +235,156 @@ def render_time_machine(start: date, end: date) -> None:
           ("Replay reproducible synthetic sessions, place virtual orders, and compare point-in-time strategies."
            if PUBLIC_DEMO else "Replay unadjusted historical sessions, place virtual orders, and compare with point-in-time strategies."))
     store = None if PUBLIC_DEMO else ReplayStore(DB_PATH)
-    with st.expander("Create or resume a replay", expanded=st.session_state.get("replay_engine") is None):
-        saved = store.list_sessions() if store is not None else pd.DataFrame()
-        saved_ids = saved.session_id.tolist() if not saved.empty else []
-        if saved_ids:
-            selected = st.selectbox("Saved replay session", saved_ids,
-                format_func=lambda value: f"{value[:8]} · {saved.loc[saved.session_id.eq(value), 'current_date'].iloc[0]}")
-            if st.button("Resume saved session", width="stretch"):
-                st.session_state["replay_engine"] = store.load(selected)
-                st.session_state["replay_playing"] = False
-        with st.form("create_replay"):
-            choices = list(EQUITY_TICKERS)
-            tickers = st.multiselect("Synthetic equities" if PUBLIC_DEMO else "Indian equities",
-                                     choices, default=choices[:3], key="replay_tickers")
-            include_nifty = st.checkbox("Include synthetic market index" if PUBLIC_DEMO
-                                        else "Include NIFTY 50 benchmark", value=True)
-            start_floor = max(date(2020 if PUBLIC_DEMO else 2000, 1, 1), start)
-            latest = max(start_floor + timedelta(days=1), end)
-            first_date = st.date_input("Simulation start", value=max(start_floor, latest - timedelta(days=365 * 2)),
-                                       min_value=start_floor, max_value=latest - timedelta(days=1))
-            capital, costs, slippage = st.columns(3)
-            initial = capital.number_input("Virtual capital (₹)", 10_000, 100_000_000, 500_000, step=10_000)
-            fee = costs.number_input("Transaction costs (bps / side)", 0.0, 500.0, 10.0)
-            slip = slippage.number_input("Slippage (bps / side)", 0.0, 500.0, 5.0)
-            raw_file = st.file_uploader("Optional raw OHLCV CSV for the first selected ticker", type="csv",
-                help="Date, Open, High, Low, Close, Volume; optional Dividends and Stock Splits. These are unadjusted values.")
-            create = st.form_submit_button("Create deterministic replay", type="primary", width="stretch")
-        if create:
-            if not tickers:
-                st.error("Select at least one stock.")
-            else:
-                selected_tickers = [*tickers, *([BENCHMARK_TICKER] if include_nifty else [])]
-                snapshots = {}
-                failures = []
-                with st.spinner("Loading raw bars and dated corporate actions…"):
-                    for ticker in selected_tickers:
-                        if raw_file is not None and ticker == tickers[0]:
-                            continue
-                        try:
-                            snapshots[ticker] = _cached_raw(ticker, first_date, latest)
-                        except Exception as exc:
-                            failures.append(f"{ticker}: {exc}")
-                if raw_file is not None:
+    engine = st.session_state.get("replay_engine")
+    if engine is None:
+        start_floor = max(date(2020 if PUBLIC_DEMO else 2000, 1, 1), start)
+        latest = max(start_floor + timedelta(days=1), end)
+        suggested_start = max(start_floor, latest - timedelta(days=365 * 2))
+        with st.container(border=True):
+            st.subheader("Quick Start")
+            st.write("Start with three practice stocks, ₹5,00,000, a benchmark, and two years of sessions.")
+            st.caption("Trading fees: 10 bps = 0.10% per side · estimated slippage: 5 bps = 0.05% per side")
+            if st.button("Start Quick Simulation", type="primary", width="stretch", key="replay_quick_start"):
+                try:
+                    engine = _load_replay([*list(EQUITY_TICKERS)[:3], BENCHMARK_TICKER],
+                        suggested_start, latest, 500_000, 10, 5, store)
+                    st.session_state["replay_engine"] = engine
+                    st.session_state["replay_playing"] = False
+                    if PUBLIC_DEMO:
+                        save_public_replay(current_public_session_token(), engine)
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not start the simulation: {exc}")
+        with st.expander("Custom simulation settings"):
+            saved = store.list_sessions() if store is not None else pd.DataFrame()
+            if not saved.empty:
+                selected = st.selectbox("Saved session", saved.session_id.tolist(),
+                    format_func=lambda value: f"{value[:8]} · {saved.loc[saved.session_id.eq(value), 'current_date'].iloc[0]}")
+                if st.button("Resume saved session", width="stretch"):
+                    st.session_state["replay_engine"] = store.load(selected)
+                    st.session_state["replay_playing"] = False
+                    st.rerun()
+            with st.form("create_replay_custom"):
+                choices = list(EQUITY_TICKERS)
+                tickers = st.multiselect("Practice stocks" if PUBLIC_DEMO else "Stocks", choices,
+                    default=choices[:3], key="replay_tickers")
+                include_index = st.checkbox("Include benchmark comparison", value=True)
+                first_date = st.date_input("Simulation start", value=suggested_start,
+                    min_value=start_floor, max_value=latest - timedelta(days=1), format="DD/MM/YYYY")
+                capital, costs, slippage = st.columns(3)
+                initial = capital.number_input("Starting virtual money (₹)", 10_000, 100_000_000, 500_000, step=10_000)
+                fee_pct = costs.number_input("Trading fees (% per side)", 0.0, 5.0, 0.10, .01,
+                    help="10 basis points equals 0.10%. The simulator stores this as basis points.")
+                slip_pct = slippage.number_input("Estimated slippage (% per side)", 0.0, 5.0, 0.05, .01,
+                    help="5 basis points equals 0.05%. Slippage changes the virtual fill price.")
+                raw_file = st.file_uploader("Upload permitted historical stock prices", type="csv",
+                    help="Date, Open, High, Low, Close and Volume; optional Dividends and Stock Splits. Prices must be unadjusted.")
+                submitted = st.form_submit_button("Start custom simulation", type="primary", width="stretch")
+            if submitted:
+                if not tickers:
+                    st.error("Select at least one stock.")
+                else:
+                    custom_tickers = [*tickers, *([BENCHMARK_TICKER] if include_index else [])]
                     try:
-                        snapshots[tickers[0]] = import_raw_replay_csv(raw_file.getvalue(), tickers[0])
-                    except Exception as exc:
-                        failures.append(f"CSV: {exc}")
-                if failures:
-                    st.warning("Unavailable inputs: " + "; ".join(failures))
-                snapshots = {name: frame for name, frame in snapshots.items() if not frame.empty}
-                if snapshots:
-                    try:
-                        config = ReplayConfig(start_date=first_date.isoformat(), initial_capital=float(initial),
-                            transaction_cost_bps=float(fee), slippage_bps=float(slip))
-                        engine = ReplayEngine(snapshots, config, store=store)
+                        engine = _load_replay(custom_tickers, first_date, latest, initial,
+                                              fee_pct * 100, slip_pct * 100, store,
+                                              raw_file.getvalue() if raw_file else None)
                         st.session_state["replay_engine"] = engine
                         st.session_state["replay_playing"] = False
-                        st.success(f"Replay started on {engine.current_date.date()} with {len(snapshots)} instruments.")
+                        if PUBLIC_DEMO:
+                            save_public_replay(current_public_session_token(), engine)
+                        st.success(f"Simulation started on {engine.current_date:%d %b %Y}.")
                     except Exception as exc:
-                        st.error(f"Could not create replay: {exc}")
-                else:
-                    st.error("No usable raw market history was found.")
+                        st.error(f"Could not start the simulation: {exc}")
+                    st.rerun()
+        if st.session_state.get("replay_engine") is None:
+            st.info("Choose Quick Start to begin. Your virtual balance and trade history stay in this session." if PUBLIC_DEMO
+                    else "Quick Start uses available market data. Custom settings can load a permitted CSV.")
+            return
 
     engine = st.session_state.get("replay_engine")
     if engine is None:
-        st.info("Choose synthetic demo bars and a start date above to begin. Replay state stays in this browser session." if PUBLIC_DEMO
-                else "Choose raw market data and a starting date above to begin. The replay is persisted in local SQLite.")
         return
     st.caption(f"Session `{engine.session_id[:8]}` · " +
-               ("synthetic daily bars · browser-session memory only · seed " if PUBLIC_DEMO
+               ("synthetic daily bars · temporary process memory · seed " if PUBLIC_DEMO
                 else "raw prices plus explicit ex-date corporate actions · seed ") + str(engine.config.seed))
-    row = st.columns([1, 1, 1, 1.5, 1.2, 1.2])
-    period = row[0].selectbox("Step", ["day", "week", "month"], key="replay_period")
-    if row[1].button("Advance", type="primary", width="stretch"):
-        engine.advance(period)
-    if row[2].button("Play" if not st.session_state.get("replay_playing") else "Pause", width="stretch"):
+    short_steps = st.columns(2)
+    for col, period, label in zip(short_steps, ["day", "week"], ["Next trading day", "Next week"]):
+        if col.button(label, type="primary" if period == "day" else "secondary", width="stretch",
+                      key=f"replay_advance_{period}"):
+            engine.advance(period)
+    long_steps = st.columns(2)
+    if long_steps[0].button("Next month", width="stretch", key="replay_advance_month"):
+        engine.advance("month")
+    if long_steps[1].button("Pause" if st.session_state.get("replay_playing") else "Play",
+                            width="stretch", key="replay_play_pause"):
         st.session_state["replay_playing"] = not st.session_state.get("replay_playing", False)
         st.session_state["replay_next_tick"] = 0.0
-    row[3].selectbox("Playback interval", [1, 2, 4], index=1, format_func=lambda value: f"{value} sec / step",
-                     key="replay_interval")
-    if row[4].button("Reset replay"):
+    interval_col, reset_col = st.columns([2, 1])
+    interval_col.selectbox("Playback speed", [1, 2, 4], index=1,
+                           format_func=lambda value: f"{value} sec per step", key="replay_interval")
+    if reset_col.button("Reset simulation", width="stretch", key="replay_reset"):
         replayed = ReplayEngine(engine.market, engine.config, store=store)
         st.session_state["replay_engine"] = replayed
         st.session_state["replay_playing"] = False
         engine = replayed
-    st.caption("Orders entered at today's close queue for the next available session open. Unavailable ticker sessions remain queued until that ticker next trades.")
-    orders = st.columns([1.5, 1, 1, 1])
-    ticker = orders[0].selectbox("Order ticker", [name for name in engine.available_tickers if name != BENCHMARK_TICKER])
-    side = orders[1].selectbox("Side", ["BUY", "SELL"])
-    quantity = orders[2].number_input("Shares", min_value=0.01, value=1.0, step=1.0)
-    if orders[3].button("Queue order", type="primary"):
+    with st.expander("Your first virtual trade · 4 steps", expanded=not any(
+            trade["owner"] == "Human" for trade in engine.trades)):
+        st.markdown("1. Select a practice stock and enter shares.\n2. Review the close-based value and estimated virtual costs.\n3. Schedule a virtual buy or sell.\n4. Advance one trading day and review the fill, cash, and holdings.")
+        st.caption("Every scheduled order begins as pending because execution is modeled at the stock's next available session open.")
+    st.caption("A scheduled trade stays pending until that stock's next available session open. The fill uses the opening price plus configured slippage and fees.")
+    st.subheader("Schedule a virtual trade")
+    ticker_names = [name for name in engine.available_tickers if name != BENCHMARK_TICKER]
+    if not ticker_names:
+        st.warning("This session has no tradable stock history.")
+        return
+    order_cols = st.columns([1.8, 1, 1.1, 1.1])
+    ticker = order_cols[0].selectbox("Practice stock" if beginner_mode() else "Order ticker", ticker_names,
+        format_func=instrument_name, key="replay_order_ticker")
+    side = order_cols[1].selectbox("Action", ["BUY", "SELL"], format_func=lambda value: "Buy" if value == "BUY" else "Sell",
+                                   key="replay_order_side")
+    quantity = order_cols[2].number_input("Shares", min_value=0.01, value=1.0, step=1.0,
+                                          key="replay_order_quantity")
+    history = engine.bars_as_of(ticker)
+    current_price = float(history.Close.iloc[-1])
+    estimate_value = current_price * quantity
+    fee_estimate = estimate_value * engine.config.transaction_cost_bps / 10_000
+    slip_estimate = estimate_value * engine.config.slippage_bps / 10_000
+    order_cols[3].markdown(f"**Close estimate**  \n{format_inr(current_price, 2)} per share")
+    estimate_col, fee_col, slip_col = st.columns(3)
+    estimate_col.caption(f"Estimated order value · {format_inr(estimate_value, 2)}")
+    fee_col.caption(f"Estimated fee · {format_inr(fee_estimate, 2)}")
+    slip_col.caption(f"Estimated slippage cost · {format_inr(slip_estimate, 2)}")
+    st.caption("Estimates use the current close. The actual virtual fill uses the next available open and can differ.")
+    available_shares = float(engine.portfolios["Human"]["holdings"].get(ticker, 0))
+    if side == "SELL" and available_shares <= 0:
+        st.info("You do not hold this stock yet. Schedule a buy and let it fill before selling.")
+    if st.button("Schedule virtual buy" if side == "BUY" else "Schedule virtual sell", type="primary",
+                 disabled=(side == "SELL" and available_shares <= 0), key="replay_submit_order"):
         try:
-            engine.place_order(ticker, side, quantity)
-            st.success(f"{side} {quantity:g} {ticker} queued for next open.")
+            if side == "SELL" and quantity > available_shares + 1e-9:
+                raise ValueError(f"You hold {available_shares:g} shares of this stock.")
+            available_cash = float(_human_summary(engine)["Cash"])
+            estimated_total = estimate_value * (1 + engine.config.slippage_bps / 10_000) * (
+                1 + engine.config.transaction_cost_bps / 10_000)
+            if side == "BUY" and estimated_total > available_cash + 1e-9:
+                raise ValueError(f"Estimated total {money(estimated_total)} exceeds available cash {money(available_cash)}.")
+            # A one-shot submission token prevents duplicate order creation on a
+            # rerun while the same button event is being rendered.
+            token = (engine.session_id, engine.current_date, ticker, side, float(quantity),
+                     st.session_state.get("_replay_order_event", 0))
+            if st.session_state.get("_replay_last_order_token") != token:
+                order = engine.place_order(ticker, side, quantity)
+                st.session_state["_replay_last_order_token"] = token
+                st.session_state["_replay_order_event"] = st.session_state.get("_replay_order_event", 0) + 1
+                st.success(f"{side.title()} of {quantity:g} {instrument_name(ticker)} scheduled for its next available open.")
         except Exception as exc:
-            st.error(f"Order rejected: {exc}")
+            st.error(f"Trade could not be scheduled: {exc}")
     if st.session_state.get("replay_playing"):
         _autoplay_fragment()
     else:
         _draw_replay(engine)
-    with st.expander("Replay integrity and performance notes"):
+    with st.expander("How this simulation works and its limitations"):
         if PUBLIC_DEMO:
             st.markdown("- Prices are seeded synthetic weekdays; no exchange holiday calendar or corporate actions are included.\n- Replay state, orders, and uploaded CSV content are held in this Streamlit browser session and are not saved to a shared database.\n- Orders fill at the next synthetic open, with configurable virtual costs and slippage. These demo paths are not market evidence.")
             return
@@ -247,25 +404,54 @@ def render_human_vs_ai() -> None:
     if engine is None:
         st.info("Start a Market Time Machine session to see the human-versus-strategy comparison.")
         return
-    _draw_replay(engine)
-    st.subheader("Performance difference from the human portfolio")
     scores = engine.summary().set_index("Competitor")
     base = float(scores.loc["Human", "Total return"])
     leader = scores["Total return"].idxmax()
     gap = float(scores.loc[leader, "Total return"]) - base
-    st.info(f"At {engine.current_date.date()}, {leader} leads this replay by {gap:+.2%} in total return versus the human ledger. This compares the same virtual capital and replay dates and describes this run only.")
+    rank = scores["Total return"].rank(method="min", ascending=False).astype(int)
+    cards = st.columns(2)
+    display_names = {
+        "Human": "Your portfolio", "ML strategy": "ML strategy",
+        "Moving-average crossover": "Moving average", "RSI strategy": "RSI strategy",
+        "Buy and hold": "Buy and hold", "Synthetic market index benchmark": "Market benchmark",
+        "NIFTY 50 benchmark": "NIFTY 50 benchmark",
+    }
+    for index, (competitor, row) in enumerate(scores.iterrows()):
+        with cards[index % 2].container(border=True):
+            st.markdown(f"**Rank {rank[competitor]} · {display_names.get(competitor, competitor)}**")
+            st.metric("Portfolio value", money(float(row["Portfolio value"])))
+            st.metric("Return", percent(float(row["Total return"])))
+            trade_count = sum(trade["owner"] == competitor for trade in engine.trades)
+            trade_label = "trade" if trade_count == 1 else "trades"
+            st.caption(f"Largest decline {percent(float(row['Max drawdown']))} · {trade_count} {trade_label}")
+            descriptions = {
+                "Human": "Your scheduled virtual trades.",
+                "ML strategy": "A chronological logistic-regression signal.",
+                "Moving-average crossover": "Holds when the fast average is above the slow average.",
+                "RSI strategy": "A rule using oversold and overbought RSI thresholds.",
+                "Buy and hold": "Buys and holds the selected stocks using the same starting capital.",
+            }
+            st.caption(descriptions.get(competitor, "The generated or selected index comparison."))
+    _draw_replay(engine, key_prefix="human_ai")
+    st.subheader("What happened in this run")
+    st.info(f"Through {engine.current_date:%d %b %Y}, {display_names.get(leader, leader)} had the highest return at {percent(float(scores.loc[leader, 'Total return']))}; that is {signed_percent(gap)} versus your virtual portfolio. The largest peak-to-trough decline was {percent(float(scores['Max drawdown'].min()))} for {display_names.get(scores['Max drawdown'].idxmin(), scores['Max drawdown'].idxmin())}. This describes one simulation with its stated costs and dates.")
+    st.subheader("Performance difference from your portfolio")
     comparison = scores[["Total return", "Max drawdown", "Sharpe", "Transaction costs"]].copy()
+    comparison.index = [display_names.get(item, item) for item in comparison.index]
     comparison["Return gap vs human"] = comparison["Total return"] - base
     st.dataframe(comparison.style.format({"Total return": "{:.2%}", "Max drawdown": "{:.2%}",
-        "Sharpe": "{:.2f}", "Transaction costs": "₹{:,.0f}", "Return gap vs human": "{:+.2%}"}),
+        "Sharpe": "{:.2f}", "Transaction costs": lambda value: format_inr(value, 0),
+        "Return gap vs human": signed_percent}),
         width="stretch")
     st.caption("Relative results depend on the chosen universe, starting date, capital, and transaction assumptions. No strategy is assumed to be superior.")
 
 
 def render_reliability(market) -> None:
     title("RESEARCH / MODEL HEALTH", "Model Reliability", "Monitor distribution shift and only score outcomes after their next-session close is observed.")
+    if market is None:
+        market, _, _ = render_market_context("model-reliability")
     if market is None or market.frame.empty or len(market.frame) < 400:
-        st.info("Load at least 400 sessions to build chronological training, validation, and test diagnostics.")
+        st.info("Choose a stock and load at least 400 daily sessions to build chronological training, validation, and test diagnostics.")
         return
     try:
         features, target, table, report, fitted, split = _model_inputs(market.frame)
@@ -301,13 +487,20 @@ def render_reliability(market) -> None:
         state = reliability_state(training_rows=len(x_train), min_training_rows=252,
             probability=latest_probability, threshold=abstain["confidence_threshold"],
             drifted_features=int(latest_drift.psi_drift.sum()), missing_fraction=latest_missing)
-        cards = st.columns(6)
-        cards[0].metric("Selected by validation F1", chosen)
-        cards[1].metric("Prediction", "UP" if latest_probability >= .5 else "DOWN", percent(latest_probability))
-        cards[2].metric("Reliability state", state)
-        cards[3].metric("Normalized uncertainty", number(prediction_uncertainty(latest_probability)))
-        cards[4].metric("Validation coverage", percent(abstain["validation_coverage"]))
-        cards[5].metric("Current market regime", str(regimes.iloc[-1]))
+        metric_grid([
+            ("Model selected on validation", chosen, None,
+             "This model was chosen using validation data, before reading the final holdout scores."),
+            ("Current estimate", "Up" if latest_probability >= .5 else "Down", percent(latest_probability),
+             "An uncalibrated model score from the latest available features. It is not a guaranteed chance of profit."),
+            ("Reliability state", state, None,
+             "Summary state based on training size, uncertainty, drift, and missing current features."),
+            ("Prediction uncertainty", number(prediction_uncertainty(latest_probability)), None,
+             "Normalized distance from a 50/50 model score; this is not a calibrated error probability."),
+            ("Validation coverage", percent(abstain["validation_coverage"]), None,
+             "Share of validation cases that passed the selected confidence threshold."),
+            ("Current market regime", str(regimes.iloc[-1]), None,
+             "Volatility regime label using thresholds fit on the training period."),
+        ], columns=3)
         st.caption("The current probability is produced by the validation-selected model fitted through the development period. Holdout scores below remain separate. Feature drift is not evidence by itself that the relationship between features and outcomes changed.")
         left, right = st.columns(2)
         with left:
@@ -384,8 +577,10 @@ def render_reliability(market) -> None:
 
 def render_explainability(market) -> None:
     title("RESEARCH / ATTRIBUTION", "Explainable AI", "Inspect a historical out-of-sample prediction and the model features that contributed to it.")
+    if market is None:
+        market, _, _ = render_market_context("ai-explanations")
     if market is None or market.frame.empty or len(market.frame) < 400:
-        st.info("Load at least 400 sessions for the chronological model explanation workflow.")
+        st.info("Choose a stock and load at least 400 daily sessions for the chronological model explanation workflow.")
         return
     try:
         features, _, table, report, fitted, split = _model_inputs(market.frame)
@@ -451,11 +646,14 @@ def render_explainability(market) -> None:
 
 
 def render_stress(start: date, end: date) -> None:
-    title("SIMULATION / PORTFOLIO RISK", "Black Swan Simulator",
+    title("SIMULATION / PORTFOLIO RISK", "Stress Simulator",
           "Stress a reproducible synthetic portfolio with seeded return paths." if PUBLIC_DEMO
           else "Replay observed stress windows or layer transparent hypothetical shocks on sampled return paths.")
+    if start is None or end is None:
+        start, end = render_period_context("stress-simulator")
     symbols = list(EQUITY_TICKERS)
-    tickers = st.multiselect("Portfolio assets", symbols, default=symbols[:3], key="stress_assets")
+    tickers = st.multiselect("Practice stocks" if PUBLIC_DEMO and beginner_mode() else "Portfolio assets",
+        symbols, default=symbols[:3], format_func=instrument_name, key="stress_assets")
     if not tickers:
         st.info("Select one or more assets.")
         return
@@ -468,18 +666,25 @@ def render_stress(start: date, end: date) -> None:
             return
         default_weights = np.repeat(1 / len(returns.columns), len(returns.columns))
         allocation = {}
-        cols = st.columns(len(returns.columns))
-        for position, ticker in enumerate(returns.columns):
-            allocation[ticker] = cols[position].number_input(f"{ticker} weight", 0.0, 1.0,
-                float(default_weights[position]), .01, key=f"stress_weight_{ticker}")
+        if beginner_mode():
+            allocation = {ticker: 1.0 for ticker in returns.columns}
+            st.caption(f"Using equal weights across {len(returns.columns)} selected stocks. Advanced mode exposes custom weights.")
+        else:
+            cols = st.columns(min(len(returns.columns), 3))
+            for position, ticker in enumerate(returns.columns):
+                allocation[ticker] = cols[position % len(cols)].number_input(f"{instrument_name(ticker)} weight",
+                    0.0, 1.0, float(default_weights[position]), .01, key=f"stress_weight_{ticker}")
         if sum(allocation.values()) <= 0:
             st.error("At least one portfolio weight must be positive.")
             return
         weights = pd.Series(allocation, dtype=float) / sum(allocation.values())
         left, right = st.columns(2)
-        scenario_modes = ["Monte Carlo / bootstrap"] if PUBLIC_DEMO else ["Monte Carlo / bootstrap", "Historical replay"]
+        scenario_modes = ["Monte Carlo / bootstrap"] if PUBLIC_DEMO or beginner_mode() else ["Monte Carlo / bootstrap", "Historical replay"]
         scenario = left.selectbox("Scenario mode", scenario_modes)
-        method = right.selectbox("Return-path method", ["block_bootstrap", "historical_bootstrap", "correlated_normal"])
+        if beginner_mode():
+            method = "block_bootstrap"
+        else:
+            method = right.selectbox("Return-path method", ["block_bootstrap", "historical_bootstrap", "correlated_normal"])
         if scenario == "Historical replay":
             available = []
             for name, (begin, finish) in HISTORICAL_SCENARIOS.items():
@@ -499,20 +704,35 @@ def render_stress(start: date, end: date) -> None:
             else:
                 st.info("No supported event window overlaps the selected bars.")
             return
-        controls = st.columns(4)
-        horizon = int(controls[0].number_input("Sessions", 1, 504, 21))
-        simulations = int(controls[1].number_input("Simulation paths", 100, 20_000, 3000, 100))
-        seed = int(controls[2].number_input("Random seed", 0, 2_147_483_647, 17))
-        crash = controls[3].selectbox("Broad market shock", [0, -10, -20, -30, -50], format_func=lambda value: f"{value}%") / 100
-        shock_cols = st.columns(4)
-        bank_decline = shock_cols[0].slider("Banking decline", 0, 50, 0, format="%d%%") / 100
-        tech_decline = shock_cols[1].slider("Technology decline", 0, 50, 0, format="%d%%") / 100
-        rate_bps = shock_cols[2].slider("Rate shock assumption (bps)", -300, 500, 0, 25)
-        rate_sensitivity = shock_cols[3].slider("Equity response per +100 bps", 0, 10, 3, format="%d%%") / 100
-        more = st.columns(3)
-        vol_multiplier = more[0].slider("Volatility multiplier", 1.0, 4.0, 1.0, .1)
-        liquidity_bps = more[1].slider("One-time liquidity cost (bps)", 0, 1000, 0, 10)
-        corr_stress = more[2].slider("Correlation blend toward +1", 0.0, 1.0, 0.0, .05) if method == "correlated_normal" else 0.0
+        if beginner_mode():
+            control = st.columns(2)
+            horizon = int(control[0].selectbox("Simulation length", [21, 63, 126], index=0,
+                format_func=lambda value: {21: "1 month · 21 sessions", 63: "3 months · 63 sessions", 126: "6 months · 126 sessions"}[value]))
+            crash = control[1].selectbox("One-day market drop assumption", [0, -10, -20, -30, -50],
+                format_func=lambda value: "No extra drop" if value == 0 else f"{value}%") / 100
+            simulations, seed = 3000, 17
+            bank_decline = tech_decline = rate_bps = 0
+            rate_sensitivity = 0.03
+            vol_multiplier, liquidity_bps, corr_stress = 1.0, 0, 0.0
+            loss_cutoff = 0.10
+            st.caption("The selected drop is applied once at the start of each path. The rest of each path is sampled from the selected history.")
+        else:
+            with st.expander("Advanced path and shock assumptions", expanded=True):
+                controls = st.columns(4)
+                horizon = int(controls[0].number_input("Sessions", 1, 504, 21))
+                simulations = int(controls[1].number_input("Simulation paths", 100, 20_000, 3000, 100))
+                seed = int(controls[2].number_input("Random seed", 0, 2_147_483_647, 17))
+                crash = controls[3].selectbox("Broad market shock", [0, -10, -20, -30, -50], format_func=lambda value: f"{value}%") / 100
+                shock_cols = st.columns(4)
+                bank_decline = shock_cols[0].slider("Banking decline", 0, 50, 0, format="%d%%") / 100
+                tech_decline = shock_cols[1].slider("Technology decline", 0, 50, 0, format="%d%%") / 100
+                rate_bps = shock_cols[2].slider("Rate shock assumption (bps)", -300, 500, 0, 25)
+                rate_sensitivity = shock_cols[3].slider("Equity response per +100 bps", 0, 10, 3, format="%d%%") / 100
+                more = st.columns(3)
+                vol_multiplier = more[0].slider("Volatility multiplier", 1.0, 4.0, 1.0, .1)
+                liquidity_bps = more[1].slider("One-time liquidity cost (bps)", 0, 1000, 0, 10)
+                corr_stress = more[2].slider("Correlation blend toward +1", 0.0, 1.0, 0.0, .05) if method == "correlated_normal" else 0.0
+                loss_cutoff = st.slider("Terminal loss threshold", 0, 90, 10, format="%d%%") / 100
         shocks = {}
         banks = {"HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS"}
         tech = {"TCS.NS", "INFY.NS"}
@@ -550,13 +770,20 @@ def render_stress(start: date, end: date) -> None:
         if result is None:
             st.caption("Bank, technology, and interest-rate inputs apply explicit initial-session return shocks. The +100 bps sensitivity is a user assumption, not an estimated causal rate model.")
             return
-        cards = st.columns(6)
-        cards[0].metric("VaR loss", percent(result.var_loss))
-        cards[1].metric("CVaR loss", percent(result.cvar_loss))
-        cards[2].metric("Probability of loss", percent(result.probability_loss))
-        cards[3].metric("Median max drawdown", percent(float(np.median(result.max_drawdowns))))
-        cards[4].metric("Median recovery", number(float(np.nanmedian(result.recovery_sessions))) + " sessions")
-        cards[5].metric(f"P(loss > {loss_cutoff:.0%})", percent(float(np.mean(result.simulated_returns < -loss_cutoff))))
+        metric_grid([
+            ("VaR loss cutoff", percent(result.var_loss), None,
+             "Terminal loss threshold at the selected confidence level for these simulated paths."),
+            ("Average tail loss", percent(result.cvar_loss), None,
+             "Mean terminal loss among simulated paths at or beyond the VaR loss cutoff."),
+            ("Probability of loss", percent(result.probability_loss), None,
+             "Share of simulated paths that end below the starting portfolio value."),
+            ("Median largest decline", percent(float(np.median(result.max_drawdowns))), None,
+             "Median peak-to-trough loss across the simulated portfolio paths."),
+            ("Median recovery time", number(float(np.nanmedian(result.recovery_sessions))) + " sessions", None,
+             "Median number of sessions to recover to the prior peak where a path recovered."),
+            (f"Paths below −{loss_cutoff:.0%}", percent(float(np.mean(result.simulated_returns < -loss_cutoff))), None,
+             "Share of paths whose terminal loss exceeds the threshold you chose."),
+        ], columns=3)
         extremes = st.columns(2)
         extremes[0].metric("Worst terminal path", percent(float(np.min(result.simulated_returns))))
         extremes[1].metric("Worst path drawdown", percent(float(np.min(result.max_drawdowns))))
@@ -606,6 +833,8 @@ def render_stress(start: date, end: date) -> None:
 
 def render_news(start: date, end: date) -> None:
     title("RESEARCH / NEWS", "Financial News Intelligence", "Import timestamped, provenance-aware headlines and compare sentiment features without inventing history.")
+    if start is None or end is None:
+        start, end = render_period_context("news-sentiment")
     st.warning("No news source is configured. Historical sentiment results require a licensed CSV with publication timestamps and source provenance.")
     st.session_state.pop("news_current", None)
     uploaded = st.file_uploader("News CSV", type="csv", help="Required: headline,published_at,ticker,source. Optional: source_url,retrieved_at.")
@@ -619,9 +848,9 @@ def render_news(start: date, end: date) -> None:
             demo_symbols = set(DEFAULT_TICKERS.values())
             unsupported = sorted(set(news.ticker) - demo_symbols)
             if unsupported:
-                st.error("The public demo aligns uploads only to DEMO_EQ_A through DEMO_EQ_F or DEMO_INDEX. It does not request real company price data.")
+                st.error("Practice mode aligns uploaded headlines only to the practice stocks or generated index. It does not request real company price data.")
                 return
-        ticker = st.selectbox("Company", sorted(news.ticker.unique()))
+        ticker = st.selectbox("Company", sorted(news.ticker.unique()), format_func=instrument_name)
         company_news = news.loc[news.ticker.eq(ticker)].copy()
         analyzed = analyze_headlines(company_news)
         upload_signature = hashlib.sha256(uploaded.getvalue()).hexdigest()
@@ -696,8 +925,12 @@ def render_news(start: date, end: date) -> None:
         st.error(f"News ingestion failed: {exc}")
 
 
-def render_research_reports(market, start: date, end: date) -> None:
+def render_research_reports(market, start: date | None, end: date | None) -> None:
     title("REPORTS / EXPORT", "Research Reports", "Download a reproducible PDF or spreadsheet-safe fact register from loaded data and completed research runs.")
+    if market is None:
+        market, start, end = render_market_context("research-reports")
+    if start is None or end is None:
+        start, end = render_period_context("research-reports")
     sections: dict[str, object] = {"metadata": {"tickers": [market.ticker] if market else [],
         "start_date": str(start), "end_date": str(end)},
         "limitations": ["Historical descriptive analytics are not forecasts.",
