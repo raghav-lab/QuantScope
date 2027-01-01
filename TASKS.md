@@ -33,7 +33,7 @@ Research-platform baseline: merged as `2ceea4d` on `main`.
 - [x] Tighten optional model dependency floors after the advisory audit; document the one unfixed Pillow finding.
 - [x] Add a public deployment guide for Streamlit Community Cloud and Docker.
 - [x] Run final local and GitHub Actions checks, publish the authorized PR, and merge after checks pass.
-- [ ] Complete Streamlit sign-in and GitHub repository authorization, then deploy and record the verified URL.
+- [ ] Sign in to Streamlit Community Cloud, authorize `raghav-lab/QuantScope`, make the existing app public, and verify its current URL without creating a replacement deployment.
 
 ## Comprehensive UI/UX redesign
 
@@ -43,7 +43,7 @@ Research-platform baseline: merged as `2ceea4d` on `main`.
 - [x] Run the baseline standard suite: 70 passed, 2 optional model tests skipped.
 - [x] Capture four baseline pages at 1440×900 and 390×844 in `docs/screenshots/ui-redesign-before/`.
 - [x] Review the existing 14 destination structure from beginner, recruiter, and researcher perspectives; record findings in `UI_UX_AUDIT.md`.
-- [ ] Open and verify the provided live URL anonymously; its browser currently remains on a Streamlit loading spinner without rendering a page heading.
+- [x] Check the existing live URL before and after merge anonymously; it redirects through Streamlit sign-in and does not render an app heading.
 
 ### Implementation
 
@@ -61,9 +61,10 @@ Research-platform baseline: merged as `2ceea4d` on `main`.
 - [x] Test all routes and core workflows across the eight requested viewports, including refresh/deep links and session isolation.
 - [x] Capture matching after screenshots for major pages; inspect them visually.
 - [x] Run existing and new tests, Docker build/health, and the public-demo browser smoke check.
-- [ ] Push the branch, complete GitHub Actions, and merge after checks pass.
+- [x] Push the feature branch, pass all four GitHub Actions jobs, and merge PR #3.
 - [x] Update README, screenshots, audit, and final test report.
-- [ ] Verify the merged live URL anonymously.
+- [x] Retry the merged live URL anonymously; document the Streamlit login/public-access block and exact manual step.
+- [ ] Complete the Streamlit authorization/public-access steps in `DEPLOYMENT.md`, then verify all 16 routes anonymously.
 
 ## Research integrity gates
 

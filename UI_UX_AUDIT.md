@@ -56,4 +56,4 @@ The provided Streamlit URL was opened anonymously. Streamlit completed its auth 
 
 ## Hosted status
 
-The deployed app was inaccessible during the baseline audit: anonymous browsing reached a Streamlit auth redirect and then remained on a blank loading spinner without rendering a page heading. The redesign has not been represented as live. Recheck the existing URL after the authorized merge; if the hosted app still cannot render anonymously, record the exact manual Streamlit authorization or deployment step that remains.
+After PR #3 merged, the existing URL returned its Streamlit page shell, then redirected anonymously through `share.streamlit.io/-/auth/app` to the `/-/login` flow. Chromium remained on an empty shell for 45 seconds and rendered no heading or application content. The redesign has not been represented as live. The remaining manual action is to sign in to Streamlit Community Cloud with the GitHub account that can access `raghav-lab/QuantScope`, authorize that repository if prompted, and enable public access on the existing app at `main` / `public_demo.py`. The detailed handoff is in `DEPLOYMENT.md`.

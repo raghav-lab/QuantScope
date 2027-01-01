@@ -30,3 +30,9 @@ The dependency audit completed with one known unfixed finding: Pillow 13.0.0, CV
 `docker build -t quantscope:production-readiness .` passed for the earlier baseline. The final redesign image `quantscope:ui-redesign` also built successfully. Its `public_demo.py` container reported healthy, returned `ok` from `/_stcore/health`, and passed a Playwright check for the redesigned dashboard heading, generated-market label, and practice-mode banner. The container was stopped afterward. This was a local check, not a hosted deployment.
 
 The CI matrix targets Python 3.11 and 3.12 and runs dependency audit, pytest, and compilation. All four push and pull-request jobs passed for [PR #2](https://github.com/raghav-lab/QuantScope/pull/2), which was merged into `main` on 1 January 2027.
+
+## Hosted URL status after UI redesign merge
+
+All four GitHub Actions matrix jobs (Python 3.11 and 3.12 on push and pull request) passed for [PR #3](https://github.com/raghav-lab/QuantScope/pull/3), merged into `main` as `36521c777477efd51b2918986c94b1a62b747f7a` on 1 January 2027.
+
+The existing Streamlit URL returned HTTP 200 for its page shell, but the anonymous request was redirected through `share.streamlit.io/-/auth/app` to the Streamlit `/-/login` flow. Chromium remained on an empty app shell for 45 seconds, rendered no `main h1`, and showed no application content. The UI redesign is not verified live. To finish the existing deployment, sign in to Streamlit Community Cloud with the GitHub account that can access `raghav-lab/QuantScope`, authorize the repository if prompted, and make the existing app public with `main` / `public_demo.py`; then verify all 16 routes anonymously. See `DEPLOYMENT.md`.
